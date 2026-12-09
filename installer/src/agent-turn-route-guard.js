@@ -81,11 +81,6 @@ export function mayContainTurnRoute(source) {
   return source.includes('"managed-local"') && source.includes('"eligible"');
 }
 
-export function isTurnRouteGuarded(source, label = 'Agent Host bundle') {
-  if (!mayContainTurnRoute(source)) return true;
-  return scanTurnRoutes(source, label).unguarded.length === 0;
-}
-
 /**
  * @returns {{ source: string, changed: number, guarded: number }}
  */

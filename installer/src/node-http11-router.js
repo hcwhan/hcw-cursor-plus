@@ -17,9 +17,6 @@ import {
 export const HTTP11_ROUTER_VERSION_MARKER = '__byokHttp11RouterV3';
 export const HTTP11_ROUTER_SOURCE_MARKER = 'BYOK-HTTP11-ROUTER-V3';
 
-// 任意版本的路由块 (含当前版本): /* BYOK-HTTP11-ROUTER-Vn */ ... /* BYOK-HTTP11-ROUTER-Vn-END */
-const ROUTER_BLOCK_RE = /\/\* (BYOK-HTTP11-ROUTER-V\d+) \*\/[\s\S]*?\/\* \1-END \*\/\n?/g;
-
 /**
  * @param {{ guardMarker: string, processLabel: string }} options
  */
@@ -112,11 +109,7 @@ export function isNodeHttp11RouterPatched(source, guardMarker) {
     && head.includes('_module.syncBuiltinESMExports');
 }
 
-/**
- * 剥离旧版本的路由块, 只保留当前版本。
- * 直接 install (而非 update) 时入口文件里可能残留旧版 payload; 若不剥离, 新版会叠加在旧版之上,
- * 同一进程出现两层 http.request 包装。
- */
-export function stripLegacyRouterPayload(source) {
-  return source.replace(ROUTER_BLOCK_RE, (block, marker) => (marker === HTTP11_ROUTER_SOURCE_MARKER ? block : ''));
+/** 只读判断：入口是否带 router 守卫标记（不判断版本、不参与 install 跳过）。 */
+export function hasRouterMarker(source) {
+  return source.includes('__byokUrlRewrite') || source.includes('__byokAgentHostUrlRewrite');
 }

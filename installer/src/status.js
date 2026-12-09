@@ -1,20 +1,38 @@
 /**
- * cursor-plus status — check install state
+ * cursor-plus status — 只报告事实，不做补丁幂等判断。
  */
-import { readFileSync, existsSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
-import { findCursorPathsDetailed, formatDiagnostic } from './detect.js';
+import { findCursorPathsDetailed, formatDiagnostic, SUPPORTED_CURSOR_VERSION } from './detect.js';
 import { isExtensionInstalled } from './extension-embed.js';
-import { hasBackup } from './backup.js';
+import { inspectBackup, readCursorCommit } from './folder-backup.js';
+import { hasInjectMarker } from './patch-inject.js';
+import { hasRouterMarker } from './node-http11-router.js';
 import { CURSOR_PLUS_DIR } from './routes.js';
-import { PROVIDERS_FILE_NAME, ROUTES_FILE_NAME } from './defaults.js';
-import { inspectAlwaysLocalPatch } from './patch-always-local.js';
-import { getAgentHostBackupTargets, inspectAgentHostPatch } from './patch-agent-host.js';
-import { isInjectCurrent, isInjectPatched } from './patch-inject.js';
+import {
+  CONFIG_FILE_NAME,
+  MODELS_CATALOG_FILE_NAME,
+  PROVIDERS_FILE_NAME,
+  ROUTES_FILE_NAME,
+  WEB_TOOLS_FILE_NAME,
+} from './defaults.js';
+import { readLocalModeConfig } from './patch-local-mode.js';
 
 const ok = s => `\x1b[32m✓ ${s}\x1b[0m`;
 const fail = s => `\x1b[31m✗ ${s}\x1b[0m`;
 const na = s => `\x1b[2m- ${s}\x1b[0m`;
+
+function reportMarker(label, source, checker) {
+  if (!source) {
+    console.log(na(`${label}: not found`));
+    return false;
+  }
+  const present = checker(source);
+  console.log(present
+    ? ok(`${label}: patch marker present`)
+    : fail(`${label}: patch marker missing`));
+  return present;
+}
 
 export async function status() {
   const { paths, diagnostic } = findCursorPathsDetailed();
@@ -22,104 +40,94 @@ export async function status() {
     console.log(fail('Cursor installation not found'));
     console.log('');
     console.log(formatDiagnostic(diagnostic));
+    process.exitCode = 1;
     return;
   }
 
-  console.log(`Cursor: ${paths.appRoot}\n`);
+  let healthy = true;
+  console.log(`Cursor: ${paths.appRoot}`);
+  console.log(`Config: ${CURSOR_PLUS_DIR}\n`);
 
-  // Extension
-  const extInstalled = isExtensionInstalled(paths);
-  console.log(extInstalled ? ok('Extension installed') : fail('Extension not installed'));
+  const versionOk = paths.cursorVersion === SUPPORTED_CURSOR_VERSION;
+  console.log(versionOk
+    ? ok(`Cursor version: ${paths.cursorVersion} (supported)`)
+    : fail(`Cursor version: ${paths.cursorVersion} (supported: ${SUPPORTED_CURSOR_VERSION})`));
+  healthy = healthy && versionOk;
 
-  // Inject (desktop)
-  if (existsSync(paths.workbenchJs)) {
-    const wb = readFileSync(paths.workbenchJs, 'utf-8');
-    const injected = isInjectPatched(wb);
-    // 已注入但修订号过旧 = 旧版 cursor-plus 安装的 hook, 缺少新行为 (如 glass renderer 层路由), 需 update
-    console.log(!injected ? fail('Renderer hook not injected (desktop)')
-      : isInjectCurrent(wb) ? ok('Renderer hook injected (desktop)')
-        : fail('Renderer hook outdated (desktop) — run "cursor-plus update"'));
-  } else {
-    console.log(fail('workbench.desktop.main.js not found'));
+  try {
+    console.log(ok(`Cursor commit: ${readCursorCommit(paths)}`));
+  }
+  catch (error) {
+    console.log(fail(`Cursor commit: ${error.message}`));
+    healthy = false;
   }
 
-  // Inject (glass / Agent Window)
-  if (existsSync(paths.glassJs)) {
-    const gl = readFileSync(paths.glassJs, 'utf-8');
-    const injected = isInjectPatched(gl);
-    // 已注入但修订号过旧 = 旧版 cursor-plus 安装的 hook, 缺少新行为 (如 glass renderer 层路由), 需 update
-    console.log(!injected ? fail('Renderer hook not injected (glass)')
-      : isInjectCurrent(gl) ? ok('Renderer hook injected (glass)')
-        : fail('Renderer hook outdated (glass) — run "cursor-plus update"'));
-  } else {
-    console.log(fail('workbench.glass.main.js not found'));
+  try {
+    const backup = inspectBackup(paths);
+    const backupLine = `Backup: ${backup.root} (${backup.state}${backup.reason ? `: ${backup.reason}` : ''})`;
+    const backupOk = backup.state === 'ready';
+    console.log(backupOk ? ok(backupLine) : fail(backupLine));
+    healthy = healthy && backupOk;
+  }
+  catch (error) {
+    console.log(fail(`Backup: ${error.message}`));
+    healthy = false;
   }
 
-  // Legacy Agent transport (cursor-always-local)
-  const alwaysLocal = inspectAlwaysLocalPatch(paths);
-  if (alwaysLocal.present) {
-    console.log(alwaysLocal.router ? ok('Legacy Agent HTTP/1.1 router active') : fail('Legacy Agent HTTP/1.1 router missing'));
-    console.log(alwaysLocal.wait ? ok('Legacy Agent server wait active') : fail('Legacy Agent server wait missing'));
-    if (alwaysLocal.websocketRequired) {
-      console.log(alwaysLocal.websocketDisabled
-        ? ok('Legacy Agent WebSocket bypass disabled')
-        : fail('Legacy Agent WebSocket bypass is active'));
-    }
+  const extensionOk = isExtensionInstalled(paths);
+  console.log(extensionOk ? ok('Extension installed') : fail('Extension not installed'));
+  healthy = healthy && extensionOk;
+
+  const sources = {};
+  for (const [key, filePath] of Object.entries({
+    desktop: paths.workbenchJs,
+    glass: paths.glassJs,
+    alwaysLocal: paths.alwaysLocalMain,
+    agentHost: paths.agentHostMain,
+    main: paths.mainJs,
+  })) {
+    sources[key] = existsSync(filePath) ? readFileSync(filePath, 'utf-8') : null;
+  }
+  healthy = reportMarker('Renderer hook (desktop)', sources.desktop, hasInjectMarker) && healthy;
+  healthy = reportMarker('Renderer hook (glass)', sources.glass, hasInjectMarker) && healthy;
+  healthy = reportMarker('Always-local router', sources.alwaysLocal, hasRouterMarker) && healthy;
+  healthy = reportMarker('Agent Host router', sources.agentHost, hasRouterMarker) && healthy;
+  if (sources.main) {
+    const flagOk = sources.main.includes('localMode:!1') || sources.main.includes('localMode:!0');
+    console.log(flagOk
+      ? ok('local-mode flag: present')
+      : fail('local-mode flag: missing'));
+    healthy = healthy && flagOk;
   }
   else {
-    console.log(na('cursor-always-local not found'));
+    console.log(na('local-mode flag: out/main.js not found'));
+    healthy = false;
   }
 
-  // Independent Agent Host transport
-  const agentHost = inspectAgentHostPatch(paths);
-  if (!agentHost.present) {
-    console.log(fail('cursor-agent-host not found'));
-  }
-  else {
-    console.log(agentHost.router ? ok('Agent Host HTTP/1.1 router active') : fail('Agent Host HTTP/1.1 router missing'));
-    console.log(agentHost.wait ? ok('Agent Host server wait active') : fail('Agent Host server wait missing'));
-    console.log(agentHost.turnRoute
-      ? ok('Agent Host turn route guarded (BYOK → connect, OFF unchanged)')
-      : fail('Agent Host turn route unguarded (BYOK turns may reach managed-local)'));
-    console.log(agentHost.networkTargets.length > 0
-      ? ok(`Agent Host network target verified (${agentHost.networkTargets.map(file => file.split(/[\\/]/).pop()).join(', ')})`)
-      : fail('Agent Host network target not found'));
-    if (agentHost.websocketTargets.length > 0) {
-      console.log(agentHost.websocketDisabled
-        ? ok('Agent Host WebSocket bypass disabled')
-        : fail('Agent Host WebSocket bypass is active'));
-    }
-    else {
-      console.log(na('Agent Host WebSocket transport not present'));
-    }
-  }
-
-  // Sig bypass
-  if (existsSync(paths.extensionHostJs)) {
-    const eh = readFileSync(paths.extensionHostJs, 'utf-8');
-    const bypassed = eh.includes('if(!1)') && !/if\(!\w\.valid\)/.test(eh);
-    console.log(bypassed ? ok('Signature bypass active') : fail('Signature bypass not active'));
-  } else {
-    console.log(na('extensionHostProcess.js not found'));
-  }
-
-  // ~/.cursor-plus 资源
   console.log('');
-  const routesPath = join(CURSOR_PLUS_DIR, ROUTES_FILE_NAME);
-  const providersPath = join(CURSOR_PLUS_DIR, PROVIDERS_FILE_NAME);
-  console.log(existsSync(routesPath) ? ok(`routes.json: ${routesPath}`) : fail(`routes.json missing at ${routesPath}`));
-  console.log(existsSync(providersPath) ? ok(`providers.json: ${providersPath}`) : fail(`providers.json missing at ${providersPath}`));
+  const configFiles = [
+    ROUTES_FILE_NAME,
+    PROVIDERS_FILE_NAME,
+    WEB_TOOLS_FILE_NAME,
+    MODELS_CATALOG_FILE_NAME,
+    CONFIG_FILE_NAME,
+  ];
+  for (const fileName of configFiles) {
+    const filePath = join(CURSOR_PLUS_DIR, fileName);
+    const fileOk = existsSync(filePath);
+    console.log(fileOk ? ok(`${fileName}: ${filePath}`) : fail(`${fileName} missing at ${filePath}`));
+    healthy = healthy && fileOk;
+  }
+  try {
+    const config = readLocalModeConfig();
+    console.log(ok(`config.localMode: ${config.localMode}`));
+  }
+  catch (error) {
+    console.log(fail(`config.localMode: ${error.message}`));
+    healthy = false;
+  }
 
-  // Backups
   console.log('');
-  const backupFiles = [...new Set([
-    paths.workbenchJs,
-    paths.glassJs,
-    paths.alwaysLocalMain,
-    paths.extensionHostJs,
-    paths.productJson,
-    ...getAgentHostBackupTargets(paths),
-  ])];
-  const backupCount = backupFiles.filter(f => hasBackup(f)).length;
-  console.log(`Backups: ${backupCount}/${backupFiles.length} files backed up`);
+  console.log(healthy ? ok('Status: healthy') : fail('Status: unhealthy'));
+  if (!healthy) process.exitCode = 1;
 }

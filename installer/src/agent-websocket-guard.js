@@ -66,7 +66,6 @@ export function isAgentWebSocketDisabled(source, label = 'Agent network bundle')
 /** Disable both the Statsig gate lookup and accepted-origin resolver. */
 export function disableAgentWebSocket(source, label = 'Agent network bundle') {
   if (!hasAgentWebSocketStack(source)) return { source, changed: false, required: false };
-  if (isAgentWebSocketDisabled(source, label)) return { source, changed: false, required: true };
 
   const info = websocketAstInfo(source, label);
   const edits = [];

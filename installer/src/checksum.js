@@ -2,9 +2,8 @@
  * product.json checksum 更新
  */
 import { createHash } from 'crypto';
-import { readFileSync, writeFileSync, readdirSync } from 'fs';
-import { relative, join, dirname, basename } from 'path';
-import { createBackup } from './backup.js';
+import { readFileSync, writeFileSync } from 'fs';
+import { relative, join } from 'path';
 
 function computeHash(filePath) {
   return createHash('sha256')
@@ -13,7 +12,7 @@ function computeHash(filePath) {
     .replace(/=+$/, '');
 }
 
-export function updateChecksums(paths, modifiedFiles, tag, log) {
+export function updateChecksums(paths, modifiedFiles, log) {
   const product = JSON.parse(readFileSync(paths.productJson, 'utf-8'));
   if (!product.checksums) {
     log?.('  No checksums in product.json');
@@ -31,8 +30,6 @@ export function updateChecksums(paths, modifiedFiles, tag, log) {
   }
 
   if (updated > 0) {
-    // 备份 product.json (按 tag 作用域,不同 patch 步骤的备份独立存在)
-    createBackup(paths.productJson, tag, log);
     writeFileSync(paths.productJson, JSON.stringify(product, null, 2) + '\n');
   }
 

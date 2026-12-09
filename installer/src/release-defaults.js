@@ -4,6 +4,8 @@
  * 释放内容:
  *   - routes.json         ← DEFAULT_ROUTES (强制覆盖:白名单由开发者编排,非用户数据)
  *   - providers.json      ← DEFAULT_PROVIDERS (keep-if-exists:用户 API Key 不能丢)
+ *   - web-tools.json      ← DEFAULT_WEB_TOOLS (keep-if-exists)
+ *   - config.json         ← DEFAULT_CONFIG (keep-if-exists:local-mode 状态)
  *   - models-catalog.json ← 从 installer 自带的 assets 复制 (models.dev 快照,强制覆盖)
  *
  * routes.json 强制覆盖的理由:
@@ -19,22 +21,23 @@
 import { existsSync, mkdirSync, writeFileSync, copyFileSync, readFileSync } from 'fs';
 import { execFileSync } from 'child_process';
 import { join } from 'path';
-import { homedir } from 'os';
 import {
   MODELS_CATALOG_FILE_NAME,
   PROVIDERS_FILE_NAME,
   ROUTES_FILE_NAME,
   WEB_TOOLS_FILE_NAME,
+  CONFIG_FILE_NAME,
+  DEFAULT_CONFIG,
   DEFAULT_PROVIDERS,
   DEFAULT_ROUTES,
   DEFAULT_WEB_TOOLS,
   BASE_REDIRECT,
   DEFAULT_REDIRECT,
 } from './defaults.js';
-import { CURSOR_PLUS_DIR } from './routes.js';
+import { CURSOR_PLUS_DIR, resolveUserHome } from './routes.js';
 
 function getCursorStateDbPath() {
-  const home = homedir();
+  const home = resolveUserHome();
   switch (process.platform) {
     case 'darwin':
       return join(home, 'Library', 'Application Support', 'Cursor', 'User', 'globalStorage', 'state.vscdb');
@@ -131,6 +134,7 @@ export function releaseDefaults(log) {
   release(ROUTES_FILE_NAME, routes, log, { force: true });
   release(PROVIDERS_FILE_NAME, DEFAULT_PROVIDERS, log);
   release(WEB_TOOLS_FILE_NAME, DEFAULT_WEB_TOOLS, log);
+  release(CONFIG_FILE_NAME, DEFAULT_CONFIG, log);
   copyAsset(MODELS_CATALOG_FILE_NAME, log, { force: true });
 
   log?.('[defaults] Done');

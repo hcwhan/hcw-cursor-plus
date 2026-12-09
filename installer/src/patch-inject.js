@@ -5,45 +5,19 @@
  */
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import * as acorn from 'acorn';
-import { createBackup } from './backup.js';
-import { guardAgentHostTopology, isAgentHostTopologyGuarded } from './agent-host-topology.js';
+import { guardAgentHostTopology } from './agent-host-topology.js';
 import { updateChecksums } from './checksum.js';
 import { loadRoutes } from './routes.js';
 import { BASE_REDIRECT } from './defaults.js';
-import { DEFAULT_REDIRECT } from './defaults.js';
 
 const HOOK_MARKER = '__byokWrapTransport';
 const HOOK_SOURCE_MARKER = 'CURSOR-BYOK-HOOK-START';
 const HOOK_CALL_SITE = `typeof globalThis.${HOOK_MARKER}==="function"?globalThis.${HOOK_MARKER}(`;
 
-/** Verify both the prepended payload and the active Connect transport call site. */
-export function isInjectPatched(code) {
+/** 只读判断：是否带 renderer hook 标记（不判断修订号、不参与 install 跳过）。 */
+export function hasInjectMarker(code) {
   return code.slice(0, 120000).includes(`/* ${HOOK_SOURCE_MARKER} */`)
     && code.includes(HOOK_CALL_SITE);
-}
-
-// hook payload 修订号: payload 行为变化时递增, 让已安装的旧 hook 被识别为过期 (isInjectPatched 只看标记)
-export const HOOK_PAYLOAD_REV = '__byokHookRev4';
-export function isInjectCurrent(code) {
-  return isInjectPatched(code) && code.slice(0, 200000).includes(HOOK_PAYLOAD_REV)
-    && isAgentHostTopologyGuarded(code)
-    && code.includes(MAX_MODE_GUARD_MARKER);
-}
-
-export function inspectHookPayload(code) {
-  const startMarker = `/* ${HOOK_SOURCE_MARKER} */`;
-  const endMarker = '/* CURSOR-BYOK-HOOK-END */';
-  const start = code.indexOf(startMarker);
-  if (start === -1) return { ok: false, error: 'hook payload start marker not found' };
-  const end = code.indexOf(endMarker, start + startMarker.length);
-  if (end === -1) return { ok: false, error: 'hook payload end marker not found' };
-  try {
-    acorn.parse(code.slice(start + startMarker.length, end), { ecmaVersion: 'latest', sourceType: 'script' });
-    return { ok: true };
-  }
-  catch (error) {
-    return { ok: false, error: error.message };
-  }
 }
 
 // ConnectRPC 客户端模块的 esbuild 注册键。锚点只取文件名部分,
@@ -124,6 +98,16 @@ function findFunctionStarts(source, from, windowSize) {
   return results;
 }
 
+function countOccurrences(source, needle) {
+  let count = 0;
+  let index = 0;
+  while ((index = source.indexOf(needle, index)) !== -1) {
+    count++;
+    index += needle.length;
+  }
+  return count;
+}
+
 // ---- hook payload ----
 //
 // 注入到 workbench renderer 的 IIFE,职责:
@@ -166,7 +150,7 @@ export function buildHookPayload(label) {
   // 主体: collector observation + transport wrap + REST 重定向
   // unary/stream 包装中, 在调原始 transport 之前向 headers 注入 x-client-wid,
   // 后续 server 端直接从请求头读取, 无需 clientKey 映射。
-  const main = `(function(){if(globalThis.__byokReady)return;globalThis.__byokReady=true;var _q=globalThis.__byokQueue=[];var _collectorUrl="http://${COLLECTOR_HOST}:${COLLECTOR_PORT}";var _byokUrl="http://${BYOK_HOST}:${BYOK_PORT}";var _sending=false;var _down=false;var _restPaths=${restListJson};var _restSet=new Set(_restPaths);var _isGlassWindow=${label === 'glass' ? 'true' : 'false'};var _rpcRules=new Set();var __byokRev="${HOOK_PAYLOAD_REV}";var _byokModeKey="__byokModeLastKnown";var _byokTopology=null;function __byokModeOn(){try{var v=localStorage.getItem(_byokModeKey);if(v==="1")return true;if(v==="0")return false}catch(x){}return ${installByokOn ? 'true' : 'false'}}globalThis.__byokAgentHostTopology=function(enabled){if(!enabled)return enabled;var ra="";try{var cfg=globalThis.vscode&&globalThis.vscode.context&&globalThis.vscode.context.configuration();ra=cfg&&cfg.remoteAuthority||""}catch(x){}if(!ra)return enabled;var on=__byokModeOn();_byokTopology={remote:ra,byokOn:on};console.log("[BYOK] remote window ("+ra+"), BYOK "+(on?"ON: agent host topology \\u2192 legacy (remote agent host cannot reach the local BYOK server)":"OFF: agent host topology unchanged"));return on?false:enabled};function __byokRpcRouted(svc,mtd){return _isGlassWindow&&_rpcRules.size>0&&(_rpcRules.has(svc)||_rpcRules.has(svc+"/"+mtd))}var __byokCodes={canceled:1,unknown:2,invalid_argument:3,deadline_exceeded:4,not_found:5,already_exists:6,permission_denied:7,resource_exhausted:8,failed_precondition:9,aborted:10,out_of_range:11,unimplemented:12,internal:13,unavailable:14,data_loss:15,unauthenticated:16};function __byokConnectError(code,msg){var c=typeof code==="number"?code:(__byokCodes[code]||2);var err=new Error("[BYOK local] "+(code||"unknown")+": "+(msg||""));err.name="ConnectError";err.code=c;err.rawMessage=msg||"";err.metadata=new Headers();err.details=[];return err}function __byokHttpCode(st){return st===400?3:st===401?16:st===403?7:st===404?12:st===408?4:(st===429||st===502||st===503||st===504)?14:2}function __byokToMsg(type,a){return a&&typeof a.toBinary==="function"?a:new type(a||{})}async function __byokLocalFetch(e,r,i,o,s,body,streaming){var h=new Headers(s instanceof Headers?s:(s||{}));h.delete("content-length");h.delete("content-encoding");h.set("content-type",streaming?"application/connect+proto":"application/proto");h.set("connect-protocol-version","1");if(o)h.set("connect-timeout-ms",String(o));var sig=i;if(o&&typeof AbortSignal!=="undefined"&&AbortSignal.timeout){var ts=AbortSignal.timeout(o);sig=i&&AbortSignal.any?AbortSignal.any([i,ts]):(i||ts)}try{return await fetch(_byokUrl+"/"+e.typeName+"/"+r.name,{method:"POST",headers:h,body:body,signal:sig})}catch(x){if(sig&&sig.aborted)throw x;var ne=new Error("BYOK local RPC unreachable: "+(x&&x.message||x));ne.__byokNetwork=true;throw ne}}async function __byokLocalError(resp){var txt="";try{txt=await resp.text()}catch(x){}var j=null;try{j=JSON.parse(txt)}catch(x){}return __byokConnectError(j&&j.code||__byokHttpCode(resp.status),j&&j.message||txt||resp.statusText)}function __byokTrailers(hdrs){var t=new Headers();hdrs.forEach(function(v,k){if(k.indexOf("trailer-")===0)t.set(k.slice(8),v)});return t}async function __byokLocalUnary(e,r,i,o,s,a){var resp=await __byokLocalFetch(e,r,i,o,s,__byokToMsg(r.I,a).toBinary(),false);if(!resp.ok)throw await __byokLocalError(resp);var buf=new Uint8Array(await resp.arrayBuffer());return{stream:false,service:e,method:r,header:resp.headers,message:r.O.fromBinary(buf),trailer:__byokTrailers(resp.headers)}}async function __byokLocalServerStream(e,r,i,o,s,a){var first=null;for await(var m of a){first=m;break}var bin=__byokToMsg(r.I,first).toBinary();var env=new Uint8Array(5+bin.length);new DataView(env.buffer).setUint32(1,bin.length);env.set(bin,5);var resp=await __byokLocalFetch(e,r,i,o,s,env,true);if(!resp.ok)throw await __byokLocalError(resp);var trailer=new Headers();async function* iter(){var reader=resp.body.getReader();var buf=new Uint8Array(0);for(;;){while(buf.length>=5){var len=new DataView(buf.buffer,buf.byteOffset,buf.byteLength).getUint32(1);if(buf.length<5+len)break;var flags=buf[0];var data=buf.slice(5,5+len);buf=buf.slice(5+len);if(flags&2){var end={};try{end=JSON.parse(new TextDecoder().decode(data)||"{}")}catch(x){}if(end.metadata)for(var k in end.metadata)(end.metadata[k]||[]).forEach(function(v){trailer.append(k,v)});if(end.error)throw __byokConnectError(end.error.code,end.error.message);return}yield r.O.fromBinary(data)}var rd=await reader.read();if(rd.done){if(buf.length)throw __byokConnectError("data_loss","truncated BYOK stream");return}var nb=new Uint8Array(buf.length+rd.value.length);nb.set(buf);nb.set(rd.value,buf.length);buf=nb}}return{stream:true,service:e,method:r,header:resp.headers,message:iter(),trailer:trailer}}function __byokLog(e){if(_down)return;e._t=Date.now();_q.push(e);if(!_sending)_flush()}function _flush(){if(_down||!_q.length){_sending=false;return}_sending=true;var batch=_q.splice(0,50);fetch(_collectorUrl+"/hook",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(batch)}).then(function(){}).catch(function(){_down=true;_q.length=0;console.warn("[BYOK] Collector not reachable at "+_collectorUrl+", logging disabled for this session")}).finally(function(){if(!_down)setTimeout(_flush,100);else _sending=false})}function __byokMsgToJson(e){if(!e)return null;try{if(typeof e.toJson==="function")return e.toJson()}catch(x){}try{if(typeof e.toJsonString==="function")return JSON.parse(e.toJsonString())}catch(x){}return e}function __byokHeadersToObj(e){if(!e)return{};try{if(e instanceof Headers)return Object.fromEntries(e)}catch(x){}return typeof e==="object"?e:{}}function __byokCloneBody(r){if(!r.body)return Promise.resolve(null);try{return r.clone().text()}catch(e){return Promise.resolve(null)}}function __byokInjectWid(hdrs){var wid=typeof window!=="undefined"&&window.vscodeWindowId;if(typeof wid!=="number")return hdrs;var widStr=String(wid);try{if(hdrs&&typeof hdrs.set==="function"){hdrs.set("x-client-wid",widStr);return hdrs}if(hdrs&&typeof hdrs==="object"&&!Array.isArray(hdrs)){hdrs["x-client-wid"]=widStr;return hdrs}if(Array.isArray(hdrs)){hdrs.push(["x-client-wid",widStr]);return hdrs}}catch(e){}var h=new Headers();h.set("x-client-wid",widStr);return h}globalThis.__byokWrapTransport=function(t,n){return{unary:async function(e,r,i,o,s,a,c){s=__byokInjectWid(s);var u=Math.random().toString(36).slice(2,10),l=Date.now();__byokLog({type:"unary_req",id:u,svc:e.typeName,mtd:r.name,hdr:__byokHeadersToObj(s),msg:__byokMsgToJson(a)});if(__byokRpcRouted(e.typeName,r.name)){try{var ld=await __byokLocalUnary(e,r,i,o,s,a);__byokLog({type:"unary_res",id:u,dur:Date.now()-l,svc:e.typeName,mtd:r.name,local:true,msg:__byokMsgToJson(ld.message)});return ld}catch(lx){if(!(lx&&lx.__byokNetwork)){__byokLog({type:"unary_err",id:u,dur:Date.now()-l,svc:e.typeName,mtd:r.name,local:true,err:lx&&lx.message||String(lx),code:lx&&lx.code});throw lx}console.warn("[BYOK] "+lx.message+" \u2014 falling back to Cursor transport")}}try{var d=await t.unary(e,r,i,o,s,a,c);__byokLog({type:"unary_res",id:u,dur:Date.now()-l,svc:e.typeName,mtd:r.name,msg:__byokMsgToJson(d.message)});return d}catch(d){__byokLog({type:"unary_err",id:u,dur:Date.now()-l,svc:e.typeName,mtd:r.name,err:d?.message||String(d),code:d?.code});throw d}},stream:async function(e,r,i,o,s,a,c){s=__byokInjectWid(s);var u=Math.random().toString(36).slice(2,10),l=Date.now();__byokLog({type:"stream_req",id:u,svc:e.typeName,mtd:r.name,hdr:__byokHeadersToObj(s)});if(r.kind===1&&__byokRpcRouted(e.typeName,r.name)){try{var ls=await __byokLocalServerStream(e,r,i,o,s,a);__byokLog({type:"stream_res",id:u,dur:Date.now()-l,svc:e.typeName,mtd:r.name,local:true});return ls}catch(lx){__byokLog({type:"stream_err",id:u,dur:Date.now()-l,svc:e.typeName,mtd:r.name,local:true,err:lx&&lx.message||String(lx),code:lx&&lx.code});if(lx&&lx.__byokNetwork)throw __byokConnectError("unavailable",lx.message);throw lx}}var f=(async function*(){var t=0;for await(var n of a){__byokLog({type:"stream_in",id:u,svc:e.typeName,mtd:r.name,idx:t++,msg:__byokMsgToJson(n)});yield n}})();try{var d=await t.stream(e,r,i,o,s,f,c),h=d.message;d.message=(async function*(){var t=0;for await(var n of h){__byokLog({type:"stream_out",id:u,svc:e.typeName,mtd:r.name,idx:t++,msg:__byokMsgToJson(n)});yield n}__byokLog({type:"stream_end",id:u,dur:Date.now()-l,svc:e.typeName,mtd:r.name,chunks:t})})();return d}catch(d){__byokLog({type:"stream_err",id:u,dur:Date.now()-l,svc:e.typeName,mtd:r.name,err:d?.message||String(d),code:d?.code});throw d}}}};if(_restPaths.length>0){var _origFetch=globalThis.fetch;globalThis.fetch=function(){var args=Array.prototype.slice.call(arguments);var urlArg=args[0];var u=typeof urlArg==="string"?urlArg:(urlArg instanceof Request?urlArg.url:"");var init=args[1]||{};for(var i=0;i<_restPaths.length;i++){if(u.indexOf(_restPaths[i])!==-1){var id=Math.random().toString(36).slice(2,10);var ts=Date.now();var reqMethod=init.method||(urlArg instanceof Request?urlArg.method:"GET")||"GET";var reqHeaders=__byokHeadersToObj(urlArg instanceof Request?urlArg.headers:init.headers);var reqBody=urlArg instanceof Request&&urlArg.body?urlArg.body:(init.body||null);var path=_restPaths[i];var newUrl=_byokUrl+(u.match(/^https?:\\/\\/[^/]*/)?u.replace(/^https?:\\/\\/[^/]*/,""):"/");__byokLog({type:"rest_redirect",id:id,path:path,originalUrl:u,redirectUrl:newUrl,method:reqMethod,reqHeaders:reqHeaders,reqBody:reqBody});var newInit=Object.assign({},init);newInit.headers=__byokInjectWid(newInit.headers);var newArgs=[newUrl,newInit];for(var j=2;j<args.length;j++)newArgs.push(args[j]);return _origFetch.apply(globalThis,newArgs).then(function(resp){var r=resp.clone();__byokLog({type:"rest_response",id:id,path:path,status:r.status,resHeaders:__byokHeadersToObj(r.headers)});__byokCloneBody(r).then(function(text){if(text){__byokLog({type:"rest_body",id:id,path:path,body:text})}}).catch(function(){});return resp}).catch(function(err){__byokLog({type:"rest_error",id:id,path:path,error:err?.message||String(err)});throw err})}}if(u.indexOf(_byokUrl)===0){var nInit=Object.assign({},init);nInit.headers=__byokInjectWid(nInit.headers);var nArgs=[urlArg,nInit];for(var k=2;k<args.length;k++)nArgs.push(args[k]);return _origFetch.apply(globalThis,nArgs)}return _origFetch.apply(globalThis,arguments)}}`;
+  const main = `(function(){if(globalThis.__byokReady)return;globalThis.__byokReady=true;var _q=globalThis.__byokQueue=[];var _collectorUrl="http://${COLLECTOR_HOST}:${COLLECTOR_PORT}";var _byokUrl="http://${BYOK_HOST}:${BYOK_PORT}";var _sending=false;var _down=false;var _restPaths=${restListJson};var _restSet=new Set(_restPaths);var _isGlassWindow=${label === 'glass' ? 'true' : 'false'};var _rpcRules=new Set();var _byokModeKey="__byokModeLastKnown";var _byokTopology=null;function __byokModeOn(){try{var v=localStorage.getItem(_byokModeKey);if(v==="1")return true;if(v==="0")return false}catch(x){}return ${installByokOn ? 'true' : 'false'}}globalThis.__byokAgentHostTopology=function(enabled){if(!enabled)return enabled;var ra="";try{var cfg=globalThis.vscode&&globalThis.vscode.context&&globalThis.vscode.context.configuration();ra=cfg&&cfg.remoteAuthority||""}catch(x){}if(!ra)return enabled;var on=__byokModeOn();_byokTopology={remote:ra,byokOn:on};console.log("[BYOK] remote window ("+ra+"), BYOK "+(on?"ON: agent host topology \\u2192 legacy (remote agent host cannot reach the local BYOK server)":"OFF: agent host topology unchanged"));return on?false:enabled};function __byokRpcRouted(svc,mtd){return _isGlassWindow&&_rpcRules.size>0&&(_rpcRules.has(svc)||_rpcRules.has(svc+"/"+mtd))}var __byokCodes={canceled:1,unknown:2,invalid_argument:3,deadline_exceeded:4,not_found:5,already_exists:6,permission_denied:7,resource_exhausted:8,failed_precondition:9,aborted:10,out_of_range:11,unimplemented:12,internal:13,unavailable:14,data_loss:15,unauthenticated:16};function __byokConnectError(code,msg){var c=typeof code==="number"?code:(__byokCodes[code]||2);var err=new Error("[BYOK local] "+(code||"unknown")+": "+(msg||""));err.name="ConnectError";err.code=c;err.rawMessage=msg||"";err.metadata=new Headers();err.details=[];return err}function __byokHttpCode(st){return st===400?3:st===401?16:st===403?7:st===404?12:st===408?4:(st===429||st===502||st===503||st===504)?14:2}function __byokToMsg(type,a){return a&&typeof a.toBinary==="function"?a:new type(a||{})}async function __byokLocalFetch(e,r,i,o,s,body,streaming){var h=new Headers(s instanceof Headers?s:(s||{}));h.delete("content-length");h.delete("content-encoding");h.set("content-type",streaming?"application/connect+proto":"application/proto");h.set("connect-protocol-version","1");if(o)h.set("connect-timeout-ms",String(o));var sig=i;if(o&&typeof AbortSignal!=="undefined"&&AbortSignal.timeout){var ts=AbortSignal.timeout(o);sig=i&&AbortSignal.any?AbortSignal.any([i,ts]):(i||ts)}try{return await fetch(_byokUrl+"/"+e.typeName+"/"+r.name,{method:"POST",headers:h,body:body,signal:sig})}catch(x){if(sig&&sig.aborted)throw x;var ne=new Error("BYOK local RPC unreachable: "+(x&&x.message||x));ne.__byokNetwork=true;throw ne}}async function __byokLocalError(resp){var txt="";try{txt=await resp.text()}catch(x){}var j=null;try{j=JSON.parse(txt)}catch(x){}return __byokConnectError(j&&j.code||__byokHttpCode(resp.status),j&&j.message||txt||resp.statusText)}function __byokTrailers(hdrs){var t=new Headers();hdrs.forEach(function(v,k){if(k.indexOf("trailer-")===0)t.set(k.slice(8),v)});return t}async function __byokLocalUnary(e,r,i,o,s,a){var resp=await __byokLocalFetch(e,r,i,o,s,__byokToMsg(r.I,a).toBinary(),false);if(!resp.ok)throw await __byokLocalError(resp);var buf=new Uint8Array(await resp.arrayBuffer());return{stream:false,service:e,method:r,header:resp.headers,message:r.O.fromBinary(buf),trailer:__byokTrailers(resp.headers)}}async function __byokLocalServerStream(e,r,i,o,s,a){var first=null;for await(var m of a){first=m;break}var bin=__byokToMsg(r.I,first).toBinary();var env=new Uint8Array(5+bin.length);new DataView(env.buffer).setUint32(1,bin.length);env.set(bin,5);var resp=await __byokLocalFetch(e,r,i,o,s,env,true);if(!resp.ok)throw await __byokLocalError(resp);var trailer=new Headers();async function* iter(){var reader=resp.body.getReader();var buf=new Uint8Array(0);for(;;){while(buf.length>=5){var len=new DataView(buf.buffer,buf.byteOffset,buf.byteLength).getUint32(1);if(buf.length<5+len)break;var flags=buf[0];var data=buf.slice(5,5+len);buf=buf.slice(5+len);if(flags&2){var end={};try{end=JSON.parse(new TextDecoder().decode(data)||"{}")}catch(x){}if(end.metadata)for(var k in end.metadata)(end.metadata[k]||[]).forEach(function(v){trailer.append(k,v)});if(end.error)throw __byokConnectError(end.error.code,end.error.message);return}yield r.O.fromBinary(data)}var rd=await reader.read();if(rd.done){if(buf.length)throw __byokConnectError("data_loss","truncated BYOK stream");return}var nb=new Uint8Array(buf.length+rd.value.length);nb.set(buf);nb.set(rd.value,buf.length);buf=nb}}return{stream:true,service:e,method:r,header:resp.headers,message:iter(),trailer:trailer}}function __byokLog(e){if(_down)return;e._t=Date.now();_q.push(e);if(!_sending)_flush()}function _flush(){if(_down||!_q.length){_sending=false;return}_sending=true;var batch=_q.splice(0,50);fetch(_collectorUrl+"/hook",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(batch)}).then(function(){}).catch(function(){_down=true;_q.length=0;console.warn("[BYOK] Collector not reachable at "+_collectorUrl+", logging disabled for this session")}).finally(function(){if(!_down)setTimeout(_flush,100);else _sending=false})}function __byokMsgToJson(e){if(!e)return null;try{if(typeof e.toJson==="function")return e.toJson()}catch(x){}try{if(typeof e.toJsonString==="function")return JSON.parse(e.toJsonString())}catch(x){}return e}function __byokHeadersToObj(e){if(!e)return{};try{if(e instanceof Headers)return Object.fromEntries(e)}catch(x){}return typeof e==="object"?e:{}}function __byokCloneBody(r){if(!r.body)return Promise.resolve(null);try{return r.clone().text()}catch(e){return Promise.resolve(null)}}function __byokInjectWid(hdrs){var wid=typeof window!=="undefined"&&window.vscodeWindowId;if(typeof wid!=="number")return hdrs;var widStr=String(wid);try{if(hdrs&&typeof hdrs.set==="function"){hdrs.set("x-client-wid",widStr);return hdrs}if(hdrs&&typeof hdrs==="object"&&!Array.isArray(hdrs)){hdrs["x-client-wid"]=widStr;return hdrs}if(Array.isArray(hdrs)){hdrs.push(["x-client-wid",widStr]);return hdrs}}catch(e){}var h=new Headers();h.set("x-client-wid",widStr);return h}globalThis.__byokWrapTransport=function(t,n){return{unary:async function(e,r,i,o,s,a,c){s=__byokInjectWid(s);var u=Math.random().toString(36).slice(2,10),l=Date.now();__byokLog({type:"unary_req",id:u,svc:e.typeName,mtd:r.name,hdr:__byokHeadersToObj(s),msg:__byokMsgToJson(a)});if(__byokRpcRouted(e.typeName,r.name)){try{var ld=await __byokLocalUnary(e,r,i,o,s,a);__byokLog({type:"unary_res",id:u,dur:Date.now()-l,svc:e.typeName,mtd:r.name,local:true,msg:__byokMsgToJson(ld.message)});return ld}catch(lx){if(!(lx&&lx.__byokNetwork)){__byokLog({type:"unary_err",id:u,dur:Date.now()-l,svc:e.typeName,mtd:r.name,local:true,err:lx&&lx.message||String(lx),code:lx&&lx.code});throw lx}console.warn("[BYOK] "+lx.message+" \u2014 falling back to Cursor transport")}}try{var d=await t.unary(e,r,i,o,s,a,c);__byokLog({type:"unary_res",id:u,dur:Date.now()-l,svc:e.typeName,mtd:r.name,msg:__byokMsgToJson(d.message)});return d}catch(d){__byokLog({type:"unary_err",id:u,dur:Date.now()-l,svc:e.typeName,mtd:r.name,err:d?.message||String(d),code:d?.code});throw d}},stream:async function(e,r,i,o,s,a,c){s=__byokInjectWid(s);var u=Math.random().toString(36).slice(2,10),l=Date.now();__byokLog({type:"stream_req",id:u,svc:e.typeName,mtd:r.name,hdr:__byokHeadersToObj(s)});if(r.kind===1&&__byokRpcRouted(e.typeName,r.name)){try{var ls=await __byokLocalServerStream(e,r,i,o,s,a);__byokLog({type:"stream_res",id:u,dur:Date.now()-l,svc:e.typeName,mtd:r.name,local:true});return ls}catch(lx){__byokLog({type:"stream_err",id:u,dur:Date.now()-l,svc:e.typeName,mtd:r.name,local:true,err:lx&&lx.message||String(lx),code:lx&&lx.code});if(lx&&lx.__byokNetwork)throw __byokConnectError("unavailable",lx.message);throw lx}}var f=(async function*(){var t=0;for await(var n of a){__byokLog({type:"stream_in",id:u,svc:e.typeName,mtd:r.name,idx:t++,msg:__byokMsgToJson(n)});yield n}})();try{var d=await t.stream(e,r,i,o,s,f,c),h=d.message;d.message=(async function*(){var t=0;for await(var n of h){__byokLog({type:"stream_out",id:u,svc:e.typeName,mtd:r.name,idx:t++,msg:__byokMsgToJson(n)});yield n}__byokLog({type:"stream_end",id:u,dur:Date.now()-l,svc:e.typeName,mtd:r.name,chunks:t})})();return d}catch(d){__byokLog({type:"stream_err",id:u,dur:Date.now()-l,svc:e.typeName,mtd:r.name,err:d?.message||String(d),code:d?.code});throw d}}}};if(_restPaths.length>0){var _origFetch=globalThis.fetch;globalThis.fetch=function(){var args=Array.prototype.slice.call(arguments);var urlArg=args[0];var u=typeof urlArg==="string"?urlArg:(urlArg instanceof Request?urlArg.url:"");var init=args[1]||{};for(var i=0;i<_restPaths.length;i++){if(u.indexOf(_restPaths[i])!==-1){var id=Math.random().toString(36).slice(2,10);var ts=Date.now();var reqMethod=init.method||(urlArg instanceof Request?urlArg.method:"GET")||"GET";var reqHeaders=__byokHeadersToObj(urlArg instanceof Request?urlArg.headers:init.headers);var reqBody=urlArg instanceof Request&&urlArg.body?urlArg.body:(init.body||null);var path=_restPaths[i];var newUrl=_byokUrl+(u.match(/^https?:\\/\\/[^/]*/)?u.replace(/^https?:\\/\\/[^/]*/,""):"/");__byokLog({type:"rest_redirect",id:id,path:path,originalUrl:u,redirectUrl:newUrl,method:reqMethod,reqHeaders:reqHeaders,reqBody:reqBody});var newInit=Object.assign({},init);newInit.headers=__byokInjectWid(newInit.headers);var newArgs=[newUrl,newInit];for(var j=2;j<args.length;j++)newArgs.push(args[j]);return _origFetch.apply(globalThis,newArgs).then(function(resp){var r=resp.clone();__byokLog({type:"rest_response",id:id,path:path,status:r.status,resHeaders:__byokHeadersToObj(r.headers)});__byokCloneBody(r).then(function(text){if(text){__byokLog({type:"rest_body",id:id,path:path,body:text})}}).catch(function(){});return resp}).catch(function(err){__byokLog({type:"rest_error",id:id,path:path,error:err?.message||String(err)});throw err})}}if(u.indexOf(_byokUrl)===0){var nInit=Object.assign({},init);nInit.headers=__byokInjectWid(nInit.headers);var nArgs=[urlArg,nInit];for(var k=2;k<args.length;k++)nArgs.push(args[k]);return _origFetch.apply(globalThis,nArgs)}return _origFetch.apply(globalThis,arguments)}}`;
 
   // 模型列表刷新机制
   // __byokAiSvc 由 captureAiServiceRef 在 workbench.js 字符串重写时泄漏到 globalThis,
@@ -214,15 +198,20 @@ export function buildHookPayload(label) {
 // ---- AST fingerprinting + patch ----
 
 export function findTarget(code, log) {
-  let anchorOffset = -1;
-  for (const anchor of ANCHORS) {
-    const idx = code.indexOf(anchor);
-    if (idx !== -1) { anchorOffset = idx; log?.(`  Anchor: "${anchor}" at ${idx}`); break; }
+  const anchorCandidates = ANCHORS
+    .map(anchor => ({ anchor, count: countOccurrences(code, anchor) }))
+    .filter(candidate => candidate.count > 0);
+  if (anchorCandidates.length === 0) throw new Error('ConnectRPC client module anchor not found');
+  const uniqueAnchors = anchorCandidates.filter(candidate => candidate.count === 1);
+  if (uniqueAnchors.length === 0) {
+    throw new Error(`ConnectRPC client module anchor is not unique: ${anchorCandidates.map(candidate => `${candidate.anchor}=${candidate.count}`).join(', ')}`);
   }
-  if (anchorOffset === -1) throw new Error('ConnectRPC client module anchor not found');
+  const chosenAnchor = uniqueAnchors[0];
+  const anchorOffset = code.indexOf(chosenAnchor.anchor);
+  log?.(`  Anchor: "${chosenAnchor.anchor}" at ${anchorOffset}`);
 
   const funcStarts = findFunctionStarts(code, anchorOffset, SCAN_WINDOW);
-  let dispatcherName = null, dispatcherBounds = null;
+  const dispatchers = [];
 
   for (const fStart of funcStarts) {
     const bounds = extractFunction(code, fStart);
@@ -233,15 +222,18 @@ export function findTarget(code, log) {
       try { ast = acorn.parse(body, { ecmaVersion: 2022, sourceType: 'script' }); } catch { continue; }
       const decl = ast.body[0];
       if (decl?.type === 'FunctionDeclaration' && decl.id?.name) {
-        dispatcherName = decl.id.name;
-        dispatcherBounds = bounds;
-        log?.(`  Dispatcher: ${dispatcherName}`);
-        break;
+        dispatchers.push({ name: decl.id.name, bounds });
       }
     }
   }
-  if (!dispatcherName) throw new Error('Dispatcher function not found');
+  if (dispatchers.length === 0) throw new Error('Dispatcher function not found');
+  if (dispatchers.length > 1) {
+    throw new Error(`Dispatcher function is not unique: ${dispatchers.map(dispatcher => dispatcher.name).join(', ')}`);
+  }
+  const { name: dispatcherName, bounds: dispatcherBounds } = dispatchers[0];
+  log?.(`  Dispatcher: ${dispatcherName}`);
 
+  const wrappers = [];
   const postStarts = findFunctionStarts(code, dispatcherBounds.end, SCAN_WINDOW);
   for (const fStart of postStarts) {
     const bounds = extractFunction(code, fStart);
@@ -263,9 +255,15 @@ export function findTarget(code, log) {
     if (ret.arguments?.length !== 2) continue;
     if (ret.arguments[0].name !== p0 || ret.arguments[1].name !== p1) continue;
 
-    return { name: decl.id.name, bounds, source: body, paramService: p0, paramTransport: p1, innerFn: dispatcherName };
+    wrappers.push({ name: decl.id.name, bounds, source: body, paramService: p0, paramTransport: p1, innerFn: dispatcherName });
   }
-  throw new Error(`No delegate wrapper found for "${dispatcherName}"`);
+  if (wrappers.length === 0) {
+    throw new Error(`No delegate wrapper found for "${dispatcherName}"`);
+  }
+  if (wrappers.length > 1) {
+    throw new Error(`Delegate wrapper is not unique: ${wrappers.map(wrapper => wrapper.name).join(', ')}`);
+  }
+  return wrappers[0];
 }
 
 /**
@@ -301,6 +299,8 @@ function captureAiServiceRef(code, log) {
     while (i >= 0 && /[a-zA-Z0-9_$]/.test(code[i])) i--;
     const xStart = i + 1;
     if (xStart === dotIdx) continue;
+    const precedingChar = code[xStart - 1];
+    if (precedingChar === '.' || precedingChar === '?') continue;
 
     // acorn 从 xStart parseExpressionAt 验证 AST 形态
     let ast;
@@ -332,6 +332,9 @@ function captureAiServiceRef(code, log) {
 
   // 倒序应用避免偏移失效
   replacements.sort((a, b) => b.start - a.start);
+  if (candidateCount === 0 || replacements.length === 0) {
+    throw new Error('aiService.refreshDefaultModels anchor not found');
+  }
   let result = code;
   for (const r of replacements) {
     result = result.slice(0, r.start) + r.text + result.slice(r.end);
@@ -360,11 +363,11 @@ function captureAiServiceRef(code, log) {
  */
 const MAX_MODE_MODELS_NAME = '_byokMaxModeModels';
 const MAX_MODE_GUARD_MARKER = `!${MAX_MODE_MODELS_NAME}.some(_m=>_m.name!=="default"&&_m.supportsMaxMode)`;
-const OLD_MAX_MODE_GUARD_MARKER = 'if(!_ms.some(_m=>_m.name!=="default"&&_m.supportsMaxMode))return null;';
 
 function patchMaxModeToggle(code, log) {
   const NEEDLE = 'setMaxMode';
   let scanFrom = 0;
+  const candidates = new Map();
 
   while (true) {
     const anchorIdx = code.indexOf(NEEDLE, scanFrom);
@@ -443,29 +446,40 @@ function patchMaxModeToggle(code, log) {
       }
       if (!disabledDeclarator) continue;
 
+      if (contextHookDeclarator.id.properties.some(property => property.type === 'RestElement')) {
+        throw new Error('MaxModeToggle context hook has a rest element; cannot append models');
+      }
+
       const edits = [
         { start: contextHookDeclarator.id.end - 1, text: `,models:${MAX_MODE_MODELS_NAME}` },
-        { start: disabledDeclarator.init.end, text: `||${MAX_MODE_GUARD_MARKER}` },
+        { start: disabledDeclarator.init.end, text: `||(${MAX_MODE_GUARD_MARKER})` },
       ].sort((a, b) => b.start - a.start);
       let patchedBody = body;
       for (const edit of edits) {
         patchedBody = patchedBody.slice(0, edit.start) + edit.text + patchedBody.slice(edit.start);
       }
+      let parsedBody;
+      try {
+        parsedBody = acorn.parse(patchedBody, { ecmaVersion: 2022, sourceType: 'script' });
+      }
+      catch (error) {
+        throw new Error(`MaxModeToggle patch produced invalid JavaScript: ${error.message}`);
+      }
+      if (!parsedBody.body[0] || parsedBody.body[0].type !== 'FunctionDeclaration') {
+        throw new Error('MaxModeToggle patch verification failed');
+      }
       const result = code.slice(0, bounds.start) + patchedBody + code.slice(bounds.end);
       log?.(`  [max-mode-toggle] disabled ${fnDecl.id.name}() when no model supports Max Mode (via ${contextHookName}())`);
-      return result;
+      candidates.set(bounds.start, { result, name: fnDecl.id.name });
+      break;
     }
   }
 
-  log?.('  [max-mode-toggle] MaxModeToggle function not found — skipping');
-  return code;
-}
-
-export function inspectMaxModeToggle(code) {
-  if (code.includes(MAX_MODE_GUARD_MARKER)) return { ok: true, patched: true };
-  if (code.includes(OLD_MAX_MODE_GUARD_MARKER)) return { ok: false, patched: false, outdated: true };
-  const patched = patchMaxModeToggle(code, null);
-  return patched === code ? { ok: false, patched: false } : { ok: true, patched: false };
+  if (candidates.size === 0) throw new Error('MaxModeToggle function not found');
+  if (candidates.size > 1) {
+    throw new Error(`MaxModeToggle function is not unique: ${[...candidates.values()].map(candidate => candidate.name).join(', ')}`);
+  }
+  return [...candidates.values()][0].result;
 }
 
 const EXTENSION_ID = 'hcwhan.cursor-plus';
@@ -493,18 +507,27 @@ function arrayLiteralAt(source, bracketIndex) {
 
 function findKatexArray(source, needle, required) {
   let index = -1;
+  const matches = [];
+  const seenStarts = new Set();
   while ((index = source.indexOf(needle, index + 1)) !== -1) {
     const arrayStart = source.lastIndexOf('[', index);
-    if (arrayStart === -1) continue;
+    if (arrayStart === -1 || seenStarts.has(arrayStart)) continue;
     const array = arrayLiteralAt(source, arrayStart);
     if (!array) continue;
-    let matches = true;
+    let isMatch = true;
     for (const value of required) {
-      if (!array.values.includes(value)) { matches = false; break; }
+      if (!array.values.includes(value)) { isMatch = false; break; }
     }
-    if (matches) return array;
+    if (isMatch) {
+      seenStarts.add(arrayStart);
+      matches.push(array);
+    }
   }
-  return null;
+  if (matches.length === 0) return null;
+  if (matches.length > 1) {
+    throw new Error(`KaTeX allowlist array is not unique for "${needle}" (${matches.length})`);
+  }
+  return matches[0];
 }
 
 function appendKatexArrayEdit(array, literals) {
@@ -535,8 +558,7 @@ function patchKatexMathSvgSanitizer(code, log) {
   const tagArray = findKatexArray(code, '"msqrt"', KATEX_REQUIRED_MATH_TAGS);
   const attrArray = findKatexArray(code, '"linethickness"', KATEX_REQUIRED_MATH_ATTRS);
   if (!tagArray || !attrArray) {
-    log?.('  [katex-svg] WARNING: DOMPurify math allowlist not found — skipping');
-    return code;
+    throw new Error('DOMPurify math allowlist not found');
   }
 
   const edits = [appendKatexArrayEdit(tagArray, KATEX_SVG_TAGS), appendKatexArrayEdit(attrArray, KATEX_SVG_ATTRS)].filter(Boolean);
@@ -553,16 +575,14 @@ function patchKatexMathSvgSanitizer(code, log) {
     applied.push(...edit.missing);
   }
   log?.(`  [katex-svg] appended math SVG allowlist entries: ${applied.join(', ')}`);
+  const verifyTags = findKatexArray(result, '"msqrt"', KATEX_REQUIRED_MATH_TAGS);
+  const verifyAttrs = findKatexArray(result, '"linethickness"', KATEX_REQUIRED_MATH_ATTRS);
+  if (!verifyTags || !verifyAttrs
+    || !KATEX_SVG_TAGS.every(value => verifyTags.values.includes(value))
+    || !KATEX_SVG_ATTRS.every(value => verifyAttrs.values.includes(value))) {
+    throw new Error('KaTeX math SVG allowlist verification failed');
+  }
   return result;
-}
-
-export function inspectKatexMathSvgSanitizer(code) {
-  const tagArray = findKatexArray(code, '"msqrt"', KATEX_REQUIRED_MATH_TAGS);
-  const attrArray = findKatexArray(code, '"linethickness"', KATEX_REQUIRED_MATH_ATTRS);
-  if (!tagArray || !attrArray) return { ok: false, patched: false };
-  const patched = KATEX_SVG_TAGS.every(value => tagArray.values.includes(value))
-    && KATEX_SVG_ATTRS.every(value => attrArray.values.includes(value));
-  return { ok: true, patched };
 }
 
 const GLASS_LOCAL_END = '"vscode.github-authentication"]';
@@ -575,6 +595,11 @@ function patchGlassExtensionAllowlist(code, log) {
   // oUr (远端) 以 anysphere.cursor-polyfills-remote 结尾.
   let result = code;
   let patched = 0;
+  const localCount = countOccurrences(result, GLASS_LOCAL_END);
+  const remoteCount = countOccurrences(result, GLASS_REMOTE_END);
+  if (localCount !== 1 || remoteCount !== 1) {
+    throw new Error(`glass extension allowlist arrays not found or not unique (local=${localCount}, remote=${remoteCount})`);
+  }
 
   if (result.includes(GLASS_LOCAL_END)) {
     result = result.replace(GLASS_LOCAL_END, `"vscode.github-authentication","${EXTENSION_ID}"]`);
@@ -586,43 +611,29 @@ function patchGlassExtensionAllowlist(code, log) {
     patched++;
   }
 
-  if (patched === 0) {
-    log?.('  [glass-allowlist] WARNING: allowlist arrays not found, skipping');
-  } else {
-    log?.(`  [glass-allowlist] injected ${EXTENSION_ID} into ${patched} allowlist array(s)`);
+  if (patched !== 2) {
+    throw new Error(`glass extension allowlist arrays incomplete (${patched}/2)`);
   }
+  log?.(`  [glass-allowlist] injected ${EXTENSION_ID} into ${patched} allowlist array(s)`);
   return result;
 }
 
-export function inspectGlassExtensionAllowlist(code) {
-  const localFound = code.includes(GLASS_LOCAL_END) || code.includes(GLASS_LOCAL_PATCHED);
-  const remoteFound = code.includes(GLASS_REMOTE_END) || code.includes(GLASS_REMOTE_PATCHED);
-  if (!localFound || !remoteFound) return { ok: false, patched: false };
-  return {
-    ok: true,
-    patched: code.includes(GLASS_LOCAL_PATCHED) && code.includes(GLASS_REMOTE_PATCHED),
-  };
-}
-
-function patchSingleWorkbench(filePath, label, paths, log) {
-  const code = readFileSync(filePath, 'utf-8');
-
-  if (isInjectCurrent(code)) {
-    log?.(`[inject] ${label}: already patched`);
-    return;
-  }
-  if (isInjectPatched(code)) {
-    throw new Error(`${label}: renderer hook is outdated (missing ${HOOK_PAYLOAD_REV}) — run "cursor-plus update"`);
-  }
-  if (code.includes(HOOK_MARKER) || code.includes(HOOK_SOURCE_MARKER)) {
-    throw new Error(`${label}: partial renderer hook detected (payload/call-site mismatch)`);
-  }
-
+/**
+ * 在内存中把原始 workbench bundle 改写成注入后的源码。
+ * 供 install dry-run、check 和 patchInject 共用，不写盘、不更新 checksum。
+ */
+export function transformInjectWorkbench(code, label, log) {
   const target = findTarget(code, log);
   log?.(`  Target: function ${target.name}(${target.paramService}, ${target.paramTransport})`);
 
   const { name: fnName, paramService: ps, paramTransport: pt, innerFn } = target;
   const replacement = `function ${fnName}(${ps},${pt}){return ${innerFn}(${ps},(typeof globalThis.${HOOK_MARKER}==="function"?globalThis.${HOOK_MARKER}(${pt},${ps}.typeName):${pt}))}`;
+  try {
+    acorn.parse(replacement, { ecmaVersion: 2022, sourceType: 'script' });
+  }
+  catch (error) {
+    throw new Error(`wrapper replacement is invalid: ${error.message}`);
+  }
 
   // 1. 替换 dispatcher 包装
   let patched = code.slice(0, target.bounds.start) + replacement + code.slice(target.bounds.end);
@@ -642,11 +653,16 @@ function patchSingleWorkbench(filePath, label, paths, log) {
   // 6. Glass Window (Agent Window) 扩展白名单放行
   patched = patchGlassExtensionAllowlist(patched, log);
 
-  if (!patched.includes(HOOK_MARKER)) throw new Error(`Verification failed for ${label}`);
+  if (!hasInjectMarker(patched)) throw new Error(`Hook payload/call site verification failed for ${label}`);
 
-  createBackup(filePath, 'inject', log);
+  return patched;
+}
+
+function patchSingleWorkbench(filePath, label, paths, log) {
+  const code = readFileSync(filePath, 'utf-8');
+  const patched = transformInjectWorkbench(code, label, log);
   writeFileSync(filePath, patched);
-  updateChecksums(paths, [filePath], 'inject', log);
+  updateChecksums(paths, [filePath], log);
 }
 
 export function patchInject(paths, log) {

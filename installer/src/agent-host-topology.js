@@ -40,10 +40,6 @@ function parseExpressionAt(source, offset, label, preserveParens = false) {
   }
 }
 
-export function isAgentHostTopologyGuarded(source) {
-  return source.includes(`/*${TOPOLOGY_MARKER}*/globalThis.${TOPOLOGY_MARKER}`);
-}
-
 /**
  * 定位唯一判定点的 RHS。多处判定 / RHS 形态异常 → 抛错 (fail closed: 判定形态变化, 需要更新 installer)。
  * @returns {{ start: number, end: number, rhs: string }}
@@ -70,7 +66,6 @@ export function locateTopologyRhs(source, label) {
  * @returns {{ source: string, changed: boolean, rhs?: string }}
  */
 export function guardAgentHostTopology(source, label) {
-  if (isAgentHostTopologyGuarded(source)) return { source, changed: false };
   const { start, end, rhs } = locateTopologyRhs(source, label);
   const wrapped = `(/*${TOPOLOGY_MARKER}*/globalThis.${TOPOLOGY_MARKER}?globalThis.${TOPOLOGY_MARKER}(${rhs}):${rhs})`;
   const out = source.slice(0, start) + wrapped + source.slice(end);

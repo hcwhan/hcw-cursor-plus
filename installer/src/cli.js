@@ -11,51 +11,31 @@ import { install } from './install.js';
 import { uninstall } from './uninstall.js';
 import { status } from './status.js';
 import { check } from './check.js';
-import { findCursorPathsDetailed, formatDiagnostic } from './detect.js';
-import { patchLocalMode } from './patch-local-mode.js';
-import { restoreBackup } from './backup.js';
-
-async function update() {
-  await uninstall();
-  console.log('');
-  await install();
-}
+import { findCursorPathsDetailed, formatDiagnostic, assertSupportedCursor } from './detect.js';
+import { setLocalMode } from './patch-local-mode.js';
 
 const command = process.argv[2];
 
 const commands = {
   install,
   uninstall,
-  update,
-  upgrade: update,
   status,
   check,
   'local-mode': async () => {
     const info = msg => console.log(`\x1b[34m[>]\x1b[0m ${msg}`);
     const { paths, diagnostic } = findCursorPathsDetailed();
     if (!paths) { console.log(formatDiagnostic(diagnostic)); process.exit(1); }
+    assertSupportedCursor(paths);
     info(`Cursor: ${paths.appRoot}`);
-    patchLocalMode(paths, info);
+    setLocalMode(paths, true, info);
   },
   'local-mode-off': async () => {
     const info = msg => console.log(`\x1b[34m[>]\x1b[0m ${msg}`);
     const { paths, diagnostic } = findCursorPathsDetailed();
     if (!paths) { console.log(formatDiagnostic(diagnostic)); process.exit(1); }
+    assertSupportedCursor(paths);
     info(`Cursor: ${paths.appRoot}`);
-    info('Restoring local-mode patches...');
-    let restored = 0;
-    const { join } = await import('path');
-    const targets = [
-      'out/main.js',
-      'out/vs/workbench/workbench.desktop.main.js',
-      'out/vs/workbench/workbench.glass.main.js',
-      'out/vs/workbench/api/node/extensionHostProcess.js',
-    ];
-    for (const rel of targets) {
-      if (restoreBackup(join(paths.appRoot, rel), 'local-mode', info)) restored++;
-    }
-    if (restoreBackup(paths.productJson, 'local-mode', info)) restored++;
-    console.log(restored > 0 ? `\x1b[32m[OK]\x1b[0m Restored ${restored} file(s)` : '\x1b[33m[!]\x1b[0m No backups found');
+    setLocalMode(paths, false, info);
   },
   help: async () => {
     console.log(`
@@ -64,9 +44,8 @@ cursor-plus — BYOK Installer
 Commands:
   install          Install cursor-plus extension and apply patches
   uninstall        Remove extension and restore all patches
-  update           Upgrade: uninstall then reinstall
   local-mode       Standalone tool: enable Cursor's built-in Local Agent mode
-  local-mode-off   Standalone tool: disable Local Agent mode (restore originals)
+  local-mode-off   Standalone tool: disable Local Agent mode
   status           Check current installation status
   check            Dry-run: verify AST patch targets are matchable
   help             Show this help message

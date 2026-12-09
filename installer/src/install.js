@@ -2,33 +2,87 @@
  * cursor-plus install — 完整安装流程
  *
  * 顺序：
- *   0. 定位 Cursor 安装目录 + 预检
- *   1. 释放默认配置到 ~/.cursor-plus/
- *   2. 安装扩展到 extensions/cursor-plus/
- *   3. 注入 renderer hook (workbench.js)
- *   4. 注入 always-local 拦截 + 签名绕过 + 优先加载 (extensionHostProcess.js)
- *   5. 注入 cursor-agent-host 独立 HTTP/1.1 transport 拦截并禁用 WebSocket
- *   6. 提示重启
+ *   0. 定位 Cursor + 版本/commit 闸门
+ *   1. 只读校验 config.json
+ *   2. 检查或准备程序文件快照
+ *   3. 内存 dry-run 全部补丁
+ *   4. 释放 ~/.cursor-plus 默认配置
+ *   5. 还原或创建快照
+ *   6. 解压安装 cursor-plus 扩展
+ *   7. 写入 renderer / always-local / agent-host 补丁
+ *   8. 按 config.json 归一化 local-mode
  */
-import { existsSync, readFileSync } from 'fs';
-import { findCursorPathsDetailed, formatDiagnostic } from './detect.js';
-import { installExtension, isExtensionInstalled } from './extension-embed.js';
-import { hasBackup } from './backup.js';
-import { isInjectCurrent, isInjectPatched, patchInject } from './patch-inject.js';
-import { inspectAlwaysLocalPatch, patchAlwaysLocal } from './patch-always-local.js';
-import { getAgentHostBackupTargets, isAgentHostPatched, patchAgentHost } from './patch-agent-host.js';
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import { findCursorPathsDetailed, formatDiagnostic, assertSupportedCursor } from './detect.js';
 import { releaseDefaults } from './release-defaults.js';
+import { installExtension } from './extension-embed.js';
+import {
+  inspectBackup,
+  createBackup,
+  restoreBackup,
+  removeBackup,
+  backupSourcePaths,
+  readCursorCommit,
+} from './folder-backup.js';
+import { patchInject, transformInjectWorkbench } from './patch-inject.js';
+import { patchAlwaysLocal, transformAlwaysLocal } from './patch-always-local.js';
+import { patchAgentHost, transformAgentHost } from './patch-agent-host.js';
+import { applyLocalMode, readLocalModeConfig, transformLocalMode } from './patch-local-mode.js';
+import { CURSOR_PLUS_DIR } from './routes.js';
 
 const ok = msg => console.log(`\x1b[32m[OK]\x1b[0m ${msg}`);
 const info = msg => console.log(`\x1b[34m[>]\x1b[0m ${msg}`);
 const warn = msg => console.log(`\x1b[33m[!]\x1b[0m ${msg}`);
 const fail = msg => console.log(`\x1b[31m[X]\x1b[0m ${msg}`);
 
+const LOCAL_MODE_FILES = [
+  'out/main.js',
+  'out/vs/workbench/workbench.desktop.main.js',
+  'out/vs/workbench/workbench.glass.main.js',
+  'out/vs/workbench/api/node/extensionHostProcess.js',
+];
+
+function readSource(filePath) {
+  return readFileSync(filePath, 'utf-8');
+}
+
+function checkSignatureAnchor(extensionHostSource) {
+  if (/if\(!\w\.valid\)/.test(extensionHostSource)) return;
+  if (extensionHostSource.includes('if(!1)')) return;
+  throw new Error('Signature validation pattern not found');
+}
+
+function dryRun(sourcePaths, localModeEnabled, log) {
+  log('[dry-run] 验证补丁锚点...');
+  transformInjectWorkbench(readSource(sourcePaths.workbenchJs), 'desktop', log);
+  transformInjectWorkbench(readSource(sourcePaths.glassJs), 'glass', log);
+  transformAlwaysLocal(readSource(sourcePaths.alwaysLocalMain), log);
+  checkSignatureAnchor(readSource(sourcePaths.extensionHostJs));
+  transformAgentHost(sourcePaths, log);
+  for (const relativePath of LOCAL_MODE_FILES) {
+    transformLocalMode(readSource(join(sourcePaths.appRoot, relativePath)), localModeEnabled);
+  }
+  log('[dry-run] 通过');
+}
+
+function resolveBackup(paths, log) {
+  const backup = inspectBackup(paths);
+  if (backup.state === 'invalid') {
+    throw new Error(`程序文件快照校验失败: ${backup.reason} (${backup.root})`);
+  }
+  if (backup.state === 'creating') {
+    log(`删除未完成的快照: ${backup.root}`);
+    removeBackup(backup);
+    return { state: 'absent', root: backup.root };
+  }
+  return backup;
+}
+
 export async function install() {
   info('cursor-plus BYOK Installer');
   console.log('');
 
-  // 0. 定位 + 预检
   const { paths, diagnostic } = findCursorPathsDetailed();
   if (!paths) {
     fail('Cursor installation not found');
@@ -37,57 +91,37 @@ export async function install() {
     console.log('');
     throw new Error('Cursor installation not found');
   }
+
+  assertSupportedCursor(paths);
+  const commit = readCursorCommit(paths);
+  readLocalModeConfig();
+
   info(`Cursor: ${paths.appRoot}`);
-  info(`Version: ${paths.cursorVersion}`);
+  info(`Version: ${paths.cursorVersion} (${commit})`);
+  info(`Config: ${CURSOR_PLUS_DIR}`);
 
-  const extInstalled = isExtensionInstalled(paths);
-  const desktopCode = existsSync(paths.workbenchJs) ? readFileSync(paths.workbenchJs, 'utf-8') : null;
-  const glassCode = existsSync(paths.glassJs) ? readFileSync(paths.glassJs, 'utf-8') : null;
-  const desktopPatched = desktopCode !== null && isInjectCurrent(desktopCode);
-  const glassPatched = glassCode !== null && isInjectCurrent(glassCode);
-  const hookInjected = desktopPatched && glassPatched;
-  // 旧版 cursor-plus 注入的 hook (修订号过旧) 无法原地升级: 在改动任何文件之前提示走 update
-  const hookOutdated = [desktopCode, glassCode].some(code => code !== null && isInjectPatched(code) && !isInjectCurrent(code));
-  const alPatched = inspectAlwaysLocalPatch(paths).fullyPatched;
-  const agentHostPatched = isAgentHostPatched(paths);
-  const agentHostBackups = getAgentHostBackupTargets(paths).some(file => hasBackup(file, 'agent-host'));
-  const hasBackups = hasBackup(paths.workbenchJs) || hasBackup(paths.glassJs) || hasBackup(paths.alwaysLocalMain)
-    || hasBackup(paths.extensionHostJs) || agentHostBackups;
+  const backup = resolveBackup(paths, info);
+  info(`Backup: ${backup.root}`);
 
-  if (hookOutdated) {
-    warn('Renderer hook was installed by an older cursor-plus and must be refreshed');
-    warn('Run "cursor-plus update" to upgrade (uninstall + reinstall, restoring pristine files first)');
-    return;
-  }
+  const config = readLocalModeConfig();
+  const sourcePaths = backup.state === 'ready' ? backupSourcePaths(paths, backup.root) : paths;
+  dryRun(sourcePaths, config.localMode, info);
 
-  if (extInstalled && hookInjected && alPatched && agentHostPatched) {
-    ok('Already fully installed');
-    info('To reinstall, run "cursor-plus uninstall" first');
-    return;
-  }
-
-  if (hasBackups && !extInstalled) {
-    warn('Found backup files from a previous installation');
-    warn('Run "cursor-plus uninstall" to clean up before reinstalling');
-    return;
-  }
-
-  console.log('');
-
-  // 1. 释放默认配置到 ~/.cursor-plus/ (尊重已有用户文件)
   releaseDefaults(info);
 
-  // 2. 安装扩展
+  if (backup.state === 'ready') {
+    restoreBackup(paths, backup, info);
+  }
+  else {
+    createBackup(paths, info);
+  }
+
   installExtension(paths, info);
 
-  // 3. Inject renderer hook
   patchInject(paths, info);
-
-  // 4. Always-local + sig bypass
   patchAlwaysLocal(paths, info);
-
-  // 5. Independent Agent Host transport
   patchAgentHost(paths, info);
+  applyLocalMode(paths, config.localMode, info);
 
   console.log('');
   ok('Installation complete!');

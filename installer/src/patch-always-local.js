@@ -3,11 +3,10 @@
  */
 import { readFileSync, writeFileSync, existsSync } from 'fs';
 import * as acorn from 'acorn';
-import { createBackup } from './backup.js';
 import { updateChecksums } from './checksum.js';
 import { CURSOR_PLUS_DIR_NAME, ROUTES_FILE_NAME, DEFAULT_HOST, DEFAULT_PORT } from './defaults.js';
-import { buildNodeHttp11RouterPayload, isNodeHttp11RouterPatched, stripLegacyRouterPayload } from './node-http11-router.js';
-import { disableAgentWebSocket, hasAgentWebSocketStack, isAgentWebSocketDisabled } from './agent-websocket-guard.js';
+import { buildNodeHttp11RouterPayload, isNodeHttp11RouterPatched } from './node-http11-router.js';
+import { disableAgentWebSocket } from './agent-websocket-guard.js';
 
 export const ALWAYS_LOCAL_ROUTER_MARKER = '__byokUrlRewrite';
 export const WAIT_MARKER = '__byokWaitServer';
@@ -21,6 +20,38 @@ function buildPayload() {
   });
 }
 
+/**
+ * 在内存中把原始 cursor-always-local bundle 改写成注入后的源码。
+ * 供 install dry-run、check 和 patchAlwaysLocal 共用，不写盘。
+ */
+export function transformAlwaysLocal(source, log) {
+  // 1. Shared process-local router.
+  let patched = buildPayload() + source;
+  log?.('  HTTP/1.1 whitelist router injected');
+
+  // 2. The legacy Agent bundle embeds the same Agent WebSocket selector.
+  //    It must be disabled too or false/auto topology can bypass HTTP.
+  const websocket = disableAgentWebSocket(patched, 'cursor-always-local main.js');
+  if (!websocket.required) {
+    throw new Error('cursor-always-local WebSocket selector not found');
+  }
+  patched = websocket.source;
+  log?.('  Legacy Agent WebSocket bypass disabled');
+
+  // 3. Wait for the cursor-plus server before the legacy Agent transport starts.
+  const waited = injectActivateWait(patched, 'always-local', log);
+  if (!waited.ok) throw new Error('cursor-always-local activate function not found');
+  patched = waited.source;
+
+  if (!isNodeHttp11RouterPatched(patched, ALWAYS_LOCAL_ROUTER_MARKER)) {
+    throw new Error('HTTP/1.1 router verification failed');
+  }
+  if (!hasActivateWait(patched)) {
+    throw new Error('activate wait verification failed');
+  }
+  return patched;
+}
+
 export function patchAlwaysLocal(paths, log) {
   log?.('[always-local] Patching...');
 
@@ -29,101 +60,27 @@ export function patchAlwaysLocal(paths, log) {
 
   const modified = [];
   const original = readFileSync(paths.alwaysLocalMain, 'utf-8');
-  // 先剥离旧版本路由块 (直接 install 时可能残留), 否则新版会叠加在旧版之上 ——
-  // 各版本守卫标记互不相同, 叠加后两层都会包装 http.request
-  let patched = stripLegacyRouterPayload(original);
-
-  // 1. Shared process-local router.
-  if (!isNodeHttp11RouterPatched(patched, ALWAYS_LOCAL_ROUTER_MARKER)) {
-    patched = buildPayload() + patched;
-    log?.('  HTTP/1.1 whitelist router injected');
-  }
-  else {
-    log?.('  HTTP/1.1 whitelist router already active');
-  }
-
-  // 2. The legacy Agent bundle embeds the same Agent WebSocket selector.
-  //    It must be disabled too or false/auto topology can bypass HTTP.
-  const websocket = disableAgentWebSocket(patched, 'cursor-always-local main.js');
-  patched = websocket.source;
-  if (websocket.required) {
-    log?.('  Legacy Agent WebSocket bypass disabled');
-  }
-
-  // 3. Wait for the cursor-plus server before the legacy Agent transport starts.
-  const waited = injectActivateWait(patched, 'always-local', log);
-  if (!waited.ok) throw new Error('cursor-always-local activate function not found');
-  patched = waited.source;
-
-  if (patched !== original) {
-    createBackup(paths.alwaysLocalMain, 'always-local', log);
-    writeFileSync(paths.alwaysLocalMain, patched);
-    modified.push(paths.alwaysLocalMain);
-  }
+  const patched = transformAlwaysLocal(original, log);
+  writeFileSync(paths.alwaysLocalMain, patched);
+  modified.push(paths.alwaysLocalMain);
 
   // 4. Built-in extension signature bypass.
   const ehCode = readFileSync(paths.extensionHostJs, 'utf-8');
-  const ehPatched = ehCode.includes('if(!1)') && !SIG_PATTERN.test(ehCode);
-  if (ehPatched) {
-    log?.('  extensionHostProcess sig bypass already applied');
-  }
-  else {
-    const match = ehCode.match(SIG_PATTERN);
-    if (!match) throw new Error('Signature validation pattern not found');
-    createBackup(paths.extensionHostJs, 'always-local', log);
+  const match = ehCode.match(SIG_PATTERN);
+  if (match) {
     writeFileSync(paths.extensionHostJs, ehCode.replace(SIG_PATTERN, 'if(!1)'));
     modified.push(paths.extensionHostJs);
     log?.(`  Sig bypass: ${match[0]} → if(!1)`);
   }
+  else if (ehCode.includes('if(!1)')) {
+    log?.('  extensionHostProcess sig bypass already applied');
+  }
+  else {
+    throw new Error('Signature validation pattern not found');
+  }
 
-  if (modified.length > 0) updateChecksums(paths, modified, 'always-local', log);
+  updateChecksums(paths, modified, log);
   log?.('[always-local] Done');
-}
-
-export function inspectAlwaysLocalPatch(paths) {
-  if (!existsSync(paths.alwaysLocalMain)) {
-    return { present: false, router: false, wait: false, fullyPatched: false };
-  }
-  const source = readFileSync(paths.alwaysLocalMain, 'utf-8');
-  const router = isNodeHttp11RouterPatched(source, ALWAYS_LOCAL_ROUTER_MARKER);
-  const wait = hasActivateWait(source);
-  const websocketRequired = hasAgentWebSocketStack(source);
-  const websocketDisabled = isAgentWebSocketDisabled(source, 'cursor-always-local main.js');
-  return {
-    present: true,
-    router,
-    wait,
-    websocketRequired,
-    websocketDisabled,
-    fullyPatched: router && wait && websocketDisabled,
-  };
-}
-
-export function checkAlwaysLocalPatch(paths, log) {
-  log?.('[check] Verifying cursor-always-local HTTP/1.1 route target...');
-  if (!existsSync(paths.alwaysLocalMain)) {
-    log?.('  cursor-always-local main.js not found');
-    return false;
-  }
-
-  try {
-    let candidate = stripLegacyRouterPayload(readFileSync(paths.alwaysLocalMain, 'utf-8'));
-    if (!isNodeHttp11RouterPatched(candidate, ALWAYS_LOCAL_ROUTER_MARKER)) candidate = buildPayload() + candidate;
-    candidate = disableAgentWebSocket(candidate, 'cursor-always-local main.js').source;
-    const waited = injectActivateWait(candidate, 'always-local', log);
-    if (!waited.ok) throw new Error('activate function not found');
-    candidate = waited.source;
-
-    if (!isNodeHttp11RouterPatched(candidate, ALWAYS_LOCAL_ROUTER_MARKER)) throw new Error('router call-site verification failed');
-    if (!hasActivateWait(candidate)) throw new Error('activate wait verification failed');
-    if (!isAgentWebSocketDisabled(candidate, 'cursor-always-local main.js')) throw new Error('legacy WebSocket disable verification failed');
-    log?.('  [OK] HTTP/1.1 router + activate wait + legacy WebSocket guard');
-    return true;
-  }
-  catch (error) {
-    log?.(`  [FAIL] ${error.message}`);
-    return false;
-  }
 }
 
 // ---- AST: 定位 activate 函数体插入点 ----
@@ -163,11 +120,6 @@ export function hasActivateWait(source) {
 
 /** Inject the shared readiness wait into a sync or already-async activate. */
 export function injectActivateWait(source, processLabel, log) {
-  if (hasActivateWait(source)) {
-    log?.('  activate wait-for-server already injected');
-    return { source, changed: false, ok: true };
-  }
-
   const position = findActivateExportedFunction(source, log);
   if (!position) return { source, changed: false, ok: false };
 
@@ -194,8 +146,7 @@ function findActivateExportedFunction(source, log) {
   // 1. 扫描 "activate" 出现位置，提取包含它的对象字面量片段
   const NEEDLE = 'activate';
   let searchFrom = 0;
-  let activateFuncName = null;
-  let activateExportEnd = 0;
+  const exports = [];
 
   while (true) {
     const idx = source.indexOf(NEEDLE, searchFrom);
@@ -251,13 +202,18 @@ function findActivateExportedFunction(source, log) {
     if (!arrow || arrow.type !== 'ArrowFunctionExpression') continue;
     if (!arrow.body || arrow.body.type !== 'Identifier') continue;
 
-    activateFuncName = arrow.body.name;
-    activateExportEnd = objEnd;
-    log?.(`  Export object found: activate => ${activateFuncName}`);
-    break;
+    const name = arrow.body.name;
+    if (!exports.some(candidate => candidate.name === name && candidate.exportEnd === objEnd)) {
+      exports.push({ name, exportEnd: objEnd });
+    }
   }
 
-  if (!activateFuncName) return null;
+  if (exports.length === 0) return null;
+  if (exports.length > 1) {
+    throw new Error(`Multiple activate exports found: ${exports.map(candidate => candidate.name).join(', ')}`);
+  }
+  const { name: activateFuncName, exportEnd: activateExportEnd } = exports[0];
+  log?.(`  Export object found: activate => ${activateFuncName}`);
 
   // 2. 找到 function <activateFuncName>( 的定义位置，用 AST 验证
   const funcNeedle = 'function ' + activateFuncName;
@@ -266,6 +222,7 @@ function findActivateExportedFunction(source, log) {
   // same-name helpers from earlier modules (common in the large Agent Host bundle).
   let fIdx = source.indexOf(funcNeedle, activateExportEnd);
   if (fIdx < 0) fIdx = source.lastIndexOf(funcNeedle, activateExportEnd);
+  const matches = [];
   while (fIdx >= 0) {
     // 提取 function name(params){} 最小片段
     let i = fIdx + funcNeedle.length;
@@ -297,10 +254,18 @@ function findActivateExportedFunction(source, log) {
     if (!decl || decl.type !== 'FunctionDeclaration') { fIdx = source.indexOf(funcNeedle, fIdx + 1); continue; }
     if (decl.id?.name !== activateFuncName) { fIdx = source.indexOf(funcNeedle, fIdx + 1); continue; }
 
-    log?.(`  AST match (exported): ${decl.async ? 'async ' : ''}function ${activateFuncName} at ${funcKeyword}, body at ${bodyStart}`);
-    return { bodyStart, funcKeyword, isAsync: decl.async === true };
+    matches.push({ bodyStart, funcKeyword, isAsync: decl.async === true });
+    fIdx = source.indexOf(funcNeedle, fIdx + 1);
   }
 
-  log?.(`  Export found activate => ${activateFuncName}, but function definition not found`);
-  return null;
+  if (matches.length === 0) {
+    log?.(`  Export found activate => ${activateFuncName}, but function definition not found`);
+    return null;
+  }
+  if (matches.length > 1) {
+    throw new Error(`Activate function is not unique: ${activateFuncName} (${matches.length})`);
+  }
+  const match = matches[0];
+  log?.(`  AST match (exported): function ${activateFuncName} at ${match.funcKeyword}, body at ${match.bodyStart}`);
+  return match;
 }

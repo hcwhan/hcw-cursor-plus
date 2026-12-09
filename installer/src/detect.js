@@ -25,6 +25,15 @@
 import { existsSync, readFileSync } from 'fs';
 import { homedir, platform } from 'os';
 import { join } from 'path';
+import supportedCursor from './cursor-version.json';
+
+export const SUPPORTED_CURSOR_VERSION = supportedCursor.version;
+
+export function assertSupportedCursor(paths) {
+  if (paths.cursorVersion !== SUPPORTED_CURSOR_VERSION) {
+    throw new Error(`当前 Cursor 版本为 ${paths.cursorVersion}，cursor-plus 仅支持 ${SUPPORTED_CURSOR_VERSION}。请安装 Cursor ${SUPPORTED_CURSOR_VERSION} 后重试。`);
+  }
+}
 
 function getCandidateRoots() {
   const home = homedir();
@@ -88,6 +97,7 @@ function buildPaths(appRoot) {
     cursorVersion,
     workbenchJs: join(appRoot, 'out', 'vs', 'workbench', 'workbench.desktop.main.js'),
     glassJs: join(appRoot, 'out', 'vs', 'workbench', 'workbench.glass.main.js'),
+    mainJs: join(appRoot, 'out', 'main.js'),
     alwaysLocalMain: join(appRoot, 'extensions', 'cursor-always-local', 'dist', 'main.js'),
     agentHostDist: join(appRoot, 'extensions', 'cursor-agent-host', 'dist'),
     agentHostMain: join(appRoot, 'extensions', 'cursor-agent-host', 'dist', 'main.js'),

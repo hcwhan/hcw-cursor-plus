@@ -1,24 +1,35 @@
 /**
- * cursor-plus uninstall — full rollback
+ * cursor-plus uninstall — 还原程序文件并删除扩展。
  *
- * Reverse order (opposite of install):
- *   1. Restore agent-host group (product.json → fingerprint-matched chunks → main.js)
- *   2. Restore always-local group (product.json → extensionHostProcess.js → always-local.js)
- *   3. Restore inject group (product.json → workbench.js)
- *   4. Remove extensions/cursor-plus/
- *
- * local-mode 是游离于主 installer 之外的特殊工具，
- * 只通过 `cursor-plus local-mode` / `cursor-plus local-mode-off` 管理。
+ * 顺序：
+ *   1. 版本 / commit 闸门
+ *   2. 只读校验 config.json
+ *   3. 校验快照
+ *   4. 删除扩展
+ *   5. 还原快照
+ *   6. 按 config.json 归一化 local-mode
+ *   7. 保留快照目录
  */
-import { findCursorPathsDetailed, formatDiagnostic } from './detect.js';
-import { restoreBackup } from './backup.js';
+import { findCursorPathsDetailed, formatDiagnostic, assertSupportedCursor } from './detect.js';
 import { removeExtension } from './extension-embed.js';
-import { getAgentHostBackupTargets } from './patch-agent-host.js';
+import {
+  inspectBackup,
+  restoreBackup,
+  readCursorCommit,
+  getBackupRoot,
+} from './folder-backup.js';
+import { applyLocalMode, readLocalModeConfig } from './patch-local-mode.js';
 
 const ok = msg => console.log(`\x1b[32m[OK]\x1b[0m ${msg}`);
 const info = msg => console.log(`\x1b[34m[>]\x1b[0m ${msg}`);
 const warn = msg => console.log(`\x1b[33m[!]\x1b[0m ${msg}`);
 const fail = msg => console.log(`\x1b[31m[X]\x1b[0m ${msg}`);
+
+function printManualCleanup(paths, backupRoot) {
+  warn('未修改程序文件。可手动清理以下路径：');
+  console.log(`  ${backupRoot}`);
+  console.log(`  ${paths.cursorPlusDir}`);
+}
 
 export async function uninstall() {
   info('cursor-plus BYOK Uninstaller');
@@ -32,37 +43,28 @@ export async function uninstall() {
     console.log('');
     throw new Error('Cursor installation not found');
   }
+
+  assertSupportedCursor(paths);
+  const commit = readCursorCommit(paths);
   info(`Cursor: ${paths.appRoot}`);
+  info(`Version: ${paths.cursorVersion} (${commit})`);
 
-  let restored = 0;
-
-  // 1. 倒序恢复独立 Agent Host transport 组
-  info('Restoring agent-host patches...');
-  for (const file of [paths.productJson, ...getAgentHostBackupTargets(paths)]) {
-    if (restoreBackup(file, 'agent-host', info)) restored++;
+  const config = readLocalModeConfig();
+  const backup = inspectBackup(paths);
+  if (backup.state !== 'ready') {
+    warn(`快照不可用: ${backup.state}${backup.reason ? ` (${backup.reason})` : ''}`);
+    printManualCleanup(paths, backup.root || getBackupRoot(paths));
+    process.exitCode = 1;
+    return;
   }
 
-  // 2. 倒序恢复 always-local 组
-  info('Restoring always-local patches...');
-  for (const file of [paths.productJson, paths.extensionHostJs, paths.alwaysLocalMain]) {
-    if (restoreBackup(file, 'always-local', info)) restored++;
-  }
-
-  // 3. 倒序恢复 inject 组 (glass → desktop → product.json, checksum 正确还原)
-  info('Restoring inject patches...');
-  for (const file of [paths.productJson, paths.glassJs, paths.workbenchJs]) {
-    if (restoreBackup(file, 'inject', info)) restored++;
-  }
-
-  // 4. 删除扩展
+  info(`Backup: ${backup.root}`);
   removeExtension(paths, info);
+  restoreBackup(paths, backup, info);
+  applyLocalMode(paths, config.localMode, info);
 
   console.log('');
-  if (restored > 0) {
-    ok(`Restored ${restored} file(s)`);
-  } else {
-    warn('No backups found (already clean?)');
-  }
   ok('Uninstallation complete');
+  info(`快照已保留: ${backup.root}`);
   warn('Restart Cursor for changes to take effect.');
 }

@@ -1,134 +1,236 @@
-
 # cursor-plus install 执行流程
 
-本文说明 `npx @hcwhan/cursor-plus install` 在目标机器上执行的每一步操作。适用范围为 `AGENTS.md` 声明的 Cursor 3.31.15。
+本文说明 `npx @hcwhan/cursor-plus install` 在目标机器上执行的每一步操作。适用范围为 `installer/src/cursor-version.json` 声明的 Cursor 版本（当前为 3.31.15）。
 
 ## 1. 入口
 
 1. npm 包 `@hcwhan/cursor-plus` 的 `files` 字段只发布 `dist/` 与 `vsix/`：
-   - `dist/cli.cjs`：由 `installer/src/cli.js` 经 esbuild 打包成 CJS 的单文件入口，同时作为 `cursor-plus` 命令的 bin。
+   - `dist/cli.cjs`：由 `installer/src/cli.js` 经 esbuild 打包成 CJS 的单文件入口。
    - `dist/models-catalog.json`：构建时从 `installer/assets/` 复制的 models.dev 快照。
    - `vsix/cursor-plus-<版本>.vsix`：扩展安装包。
-2. `npx` 下载包并执行 `cursor-plus install`，对应 `cli.js` 命令表中的 `install`，即 `installer/src/install.js` 的 `install()`。
+2. `npx` 下载包并执行 `cursor-plus install`，对应 `installer/src/install.js` 的 `install()`。
 3. 运行前提是 Node.js >= 18（`engines` 字段）；运行时依赖 `acorn`（esbuild 外置，由 npm 依赖提供），`acorn-walk` 与 `fflate` 打进 bundle。
 
-## 2. 定位 Cursor 安装目录（`installer/src/detect.js`）
+## 2. 定位 Cursor 与版本闸门
 
-1. 环境变量 `CURSOR_PLUS_CURSOR_ROOT` 优先级最高，直接指向 Cursor 的 `resources/app` 目录，并绕过自动检测。
+1. 环境变量 `CURSOR_PLUS_CURSOR_ROOT` 优先级最高，直接指向 Cursor 的 `resources/app` 目录。
 2. 未设置时按平台枚举候选目录。Linux 依次尝试：
    1. `/opt/Cursor/resources/app`
    2. `/opt/cursor/resources/app`
    3. `/usr/share/cursor/resources/app`
    4. `/usr/lib/cursor/resources/app`
    5. `~/.local/share/cursor/resources/app`
-3. 候选目录先校验 `product.json` 存在，再校验 `out/vs/workbench/workbench.desktop.main.js` 存在；两者齐备才算命中。
-4. 读取 `package.json` 的 `version`，得到 Cursor 版本号，用于安装日志与诊断。
-5. 全部候选都未命中时打印诊断信息（尝试过的路径与提示）并抛错退出。
+3. 候选目录先校验 `product.json` 存在，再校验 `out/vs/workbench/workbench.desktop.main.js` 存在。
+4. 读取 `package.json` 的 `version`，与 `installer/src/cursor-version.json` 精确比较；不一致时打印：
+   `当前 Cursor 版本为 X，cursor-plus 仅支持 Y。请安装 Cursor Y 后重试。`
+   退出码 1，不写任何文件。
+5. 读取 `product.json` 的 `commit`；缺失或为空时直接报错退出，不创建、不还原快照。
+6. `status` 只报告版本和 commit，不阻止执行。
 
-## 3. 安装前预检（`installer/src/install.js`）
+## 3. 配置目录与 sudo
 
-在改动任何文件之前先计算当前状态：
+1. `~/.cursor-plus/` 不存在则创建。
+2. root 且存在 `SUDO_USER` 时，配置目录解析到 `SUDO_USER` 的 home；`state.vscdb` 的 byokMode 检测也使用同一个 home。
+3. 启动时打印 `appRoot`、`~/.cursor-plus` 与快照目录的实际路径。
 
-1. 扩展是否已安装：`extensions/cursor-plus/package.json` 是否存在。
-2. renderer hook 状态：`workbench.desktop.main.js` 与 `workbench.glass.main.js` 是否带当前修订号 `__byokHookRev4`。
-3. 各进程补丁状态：always-local、agent-host 是否完整。
-4. 上述文件是否存在任意 tag 的 `backup-byok-*` 备份。
+## 4. 只读校验 config.json
 
-按状态提前返回，避免重复安装或覆盖半成品：
+1. `config.json` 不存在时按 `{ "localMode": false }` 处理。
+2. 存在时必须是合法 JSON 对象，`localMode` 必须是布尔值。
+3. 损坏时在写任何程序文件前中止。
 
-1. hook 已注入但修订号不是当前版本：提示执行 `cursor-plus update`（先 uninstall 还原原始文件再重装），直接返回。
-2. 扩展、hook、always-local、agent-host 全部就绪：输出 `Already fully installed` 返回。
-3. 存在备份但扩展未安装（上一次安装中断）：提示先 `uninstall`，返回。
+## 5. 释放 `~/.cursor-plus/` 默认配置
 
-## 4. 释放默认配置到 `~/.cursor-plus/`（`installer/src/release-defaults.js`）
+1. `routes.json`：每次 install 强制覆盖，内容为默认路由、检测出的 `byokMode` 与对应的重定向白名单。
+   - 读取 Cursor 的 `state.vscdb`。
+   - 未登录或 onboarding 未完成 → `byokMode: 0`。
+   - 已登录且引导完成 → `byokMode: 1`。
+   - `state.vscdb` 不存在 → `0`；`sqlite3` 缺失或查询失败 → 兜底 `1`。
+2. `providers.json`、`web-tools.json`：仅在文件不存在时写入，用户配置不会被覆盖。
+3. `config.json`：仅在文件不存在时写入 `{ "localMode": false }`。
+4. `models-catalog.json`：从包内 `dist/models-catalog.json` 强制复制。
 
-1. 创建 `~/.cursor-plus/`。
-2. 调用外部命令 `sqlite3` 读取 Cursor 的 `state.vscdb`，推断 `byokMode`：
-   1. 查 `cursorAuth/accessToken`，不存在或长度不足 10：视为未登录，`byokMode: 0`。
-   2. 查 onboarding 标记，未完成：`byokMode: 0`。
-   3. 已登录且引导完成：`byokMode: 1`。
-   4. `state.vscdb` 不存在：`byokMode: 0`；`sqlite3` 缺失或查询失败：兜底 `byokMode: 1`。
-3. 写入四个配置文件：
-   1. `routes.json`：每次 install 强制覆盖，内容为默认路由、检测出的 `byokMode` 与对应的重定向白名单。关闭时只保留两组 Stripe profile stub，开启时追加 BYOK 白名单。
-   2. `providers.json`：仅在文件不存在时写入空的 `providers: []`，用户配置不会被覆盖。
-   3. `web-tools.json`：仅在文件不存在时写入默认搜索/抓取配置。
-   4. `models-catalog.json`：从包内 `dist/models-catalog.json` 强制复制。
+## 6. 程序文件快照
 
-## 5. 安装扩展（`installer/src/extension-embed.js`）
+### 6.1 位置
 
-1. 删除遗留目录 `extensions/cursor2plus/`，避免 Cursor 同时加载两份扩展。
-2. 删除已有的 `extensions/cursor-plus/` 后重建。
-3. 取包内 `vsix/` 目录中的 `.vsix`，用 `fflate` 解压，只保留 `extension/` 前缀下的文件（约 18 个），写入 `extensions/cursor-plus/`。
-4. 这一步只复制文件，不启动任何进程；扩展的 `activationEvents` 为 `*`，服务器在 Cursor 启动后由扩展激活。
+```text
+~/.cursor-plus/install-backup/<version> - <product.json.commit>/
+```
 
-## 6. 注入 renderer hook（`installer/src/patch-inject.js`）
+示例（目录名字面包含空格）：
 
-目标文件：`out/vs/workbench/workbench.desktop.main.js` 与 `out/vs/workbench/workbench.glass.main.js`。两个文件均为必需，缺失即报错。
+```text
+~/.cursor-plus/install-backup/3.31.15 - 3eb8c13390837371c7c2f2013dc57fdbc802c750/
+```
 
-1. 状态检查：已带当前 hook 则跳过；带其他修订号的 hook 或残缺 hook 则抛错并提示执行 `update`。
-2. AST 定位 ConnectRPC transport：先用锚点 `callback-client.js` / `promise-client.js` 找到模块注册位置，再找出包含 `.Unary`、`.ServerStreaming`、`.BiDiStreaming` 的 dispatcher 函数，最后匹配两参数、单条 return 且调用该 dispatcher 的 delegate wrapper。
-3. 改写 wrapper，使 transport 先经过 `globalThis.__byokWrapTransport(transport, serviceName)`。
-4. 把 `X.aiService.refreshDefaultModels(` 调用点改写为 `(globalThis.__byokAiSvc=X.aiService).refreshDefaultModels(`，让扩展可以主动刷新模型列表。
-5. 注入 agent host 拓扑守卫：远端窗口（Remote-SSH / WSL / Dev Container）且 BYOK 开启时把拓扑改为 legacy，本地窗口与 BYOK 关闭时保持 Cursor 原值。
-6. 在文件最前面插入 hook payload IIFE：
-   1. 包装 ConnectRPC transport 并上报到本地 collector（默认 `127.0.0.1:14800`）。
-   2. REST 端点重定向到本地 BYOK server（默认 `127.0.0.1:39831`）。
-   3. 通过 `EventSource` 订阅 `routes`、`refresh`、`rpc-routes` 事件，实现规则热更新与模型列表刷新。
-   4. glass 窗口下在 renderer 层直接把命中的 ConnectRPC 请求发往本地 server，并在侧边栏 footer 注入 BYOK 状态按钮。
-7. 隐藏 MAX Mode 开关：在 MaxModeToggle 组件体开头注入 `models` 检查，BYOK 模型都不支持 MAX Mode 时组件返回 null。
-8. 扩展 KaTeX 数学 SVG sanitizer 白名单（`svg` / `path` / `line` 标签与属性），保证根号与 stretchy delimiter 正常渲染。
-9. glass 窗口扩展白名单（本地与远端两个数组）追加 `hcwhan.cursor-plus`。
-10. 生成 `workbench.*.js.backup-byok-inject-<时间戳>` 备份，写入文件，并更新 `product.json` 中已存在的 `checksums` 条目（desktop 有对应键；glass 无键时跳过）；`product.json` 另存 `inject` 标签备份。
+### 6.2 备份内容
 
-## 7. always-local 与签名绕过（`installer/src/patch-always-local.js`）
+备份根下保持相对路径：
 
-目标文件：`extensions/cursor-always-local/dist/main.js` 与 `out/vs/workbench/api/node/extensionHostProcess.js`。
+1. `out/vs/workbench/`
+2. `extensions/cursor-always-local/`
+3. `extensions/cursor-agent-host/`
+4. `out/main.js`
+5. `product.json`
+6. `manifest.json`
 
-1. `main.js` 先剥离其他版本残留的路由块（`/* BYOK-HTTP11-ROUTER-Vn */ ... -END */`），避免多层 payload 叠加。
-2. 注入共享的 HTTP/1.1 白名单 router（`node-http11-router.js`）：
-   1. 保存 `http/https.request` 与 `get` 的原始引用后替换。
-   2. 命中的主机：`api2/api3/api4/api5.cursor.sh`、`gcpp.cursor.sh`、`api.playground.cursor.sh`。
-   3. 命中规则来自 `~/.cursor-plus/routes.json` 的 `redirect`：整服务名、`服务/方法` 路径、`REST:` 前缀路径三类。
-   4. 命中后改写到 `routes.json` 的 `server.host:server.port`（默认 `127.0.0.1:39831`），并注入 `x-client-wid` 与 `x-byok-route-source` 头。
-   5. 每次路由判定前比对 `routes.json` 的 mtime + size 实现热重载，另以 2 秒间隔 `watchFile` 兜底。
-   6. 暴露 `globalThis.__byokRpcRouted(path)` 供同进程的 turn 路由守卫判断 BYOK 是否接管。
-3. 禁用 Agent WebSocket 通道（选择器命中时改写为不可用）。
-4. 让扩展的 `activate` 以 async 形式运行（同步函数加上 `async` 前缀），并在函数体开头轮询 `http://127.0.0.1:39831/health`，最多等待 30 秒，确保 transport 启动前 BYOK server 已就绪。
-5. `extensionHostProcess.js`：内置扩展签名校验表达式写入为 `if(!1)`，从而放行内置扩展。
-6. 备份标签 `always-local`，写入后更新 `product.json` 校验和。
+### 6.3 manifest
 
-## 8. Agent Host 补丁
+记录 `schemaVersion`、`cursorVersion`、`cursorCommit`、`installerVersion`、`appRoot`、`createdAt`、`phase`、每个备份项的文件数/字节数，以及关键文件的 sha256：
 
-1. `installer/src/patch-agent-host.js`：
-   1. 校验 `package.json` 指纹：`name: cursor-agent-host`、`publisher: anysphere`、`main: ./dist/main.js`。
-   2. 校验入口指纹：`cursorAgentHostEnabled`、`registerAgentHostProvider`、`Activating agent host extension`。
-   3. 按内容指纹（`agent.v1.AgentService`、`RunSSE`、`BidiAppend`、`AiConnectTransportHandler`、`HTTP/1.1 transport created with network settings`）扫描 `dist/*.js`，定位网络 transport chunk。
-   4. 在入口注入同样的 HTTP/1.1 router 与 activate 等待，在命中的 chunk 中禁用 WebSocket。
-   5. 对含 turn 路由（managed-local eligible 分支）的文件注入守卫，BYOK 接管时改走 connect。
-   6. 每个被修改的文件用 acorn 重新 parse 校验，备份标签 `agent-host`，写入后更新校验和。
+1. `workbench.desktop.main.js`
+2. `workbench.glass.main.js`
+3. `extensionHostProcess.js`
+4. `out/main.js`
+5. `product.json`
+6. `cursor-always-local/dist/main.js`
+7. agent-host `dist/` 下的 JavaScript 文件
 
-## 9. 收尾
+### 6.4 创建与校验
 
-1. 打印 `Installation complete!`。
-2. 提示重启 Cursor 使改动生效，并给出卸载命令。
+1. 先写 `phase=creating`，复制完成后重写 `phase=complete`。
+2. install 时：
+   - 快照不存在：dry-run 通过后创建。
+   - `phase=creating`：删除残缺快照并重建。
+   - `phase=complete`：校验版本、commit、文件数、字节数和关键文件 sha256。
+   - manifest 缺失、无法解析或校验失败：中止，不用当前文件重建。
+3. 快照只创建一次，重复 install 不覆盖。
 
-## 10. 运行前提与副作用
+### 6.5 还原
 
-1. **写权限**：installer 直接修改 Cursor 安装目录，Linux 下 `/opt/Cursor` 通常需要 root 权限；权限不足时写入会报错。
-2. **`sqlite3` 可选**：缺失时 `byokMode` 兜底为 1，安装继续。
-3. **`routes.json` 每次 install 被覆盖**：手改的重定向白名单会被重置为默认值；`providers.json`、`web-tools.json` 保留用户内容。
-4. **备份与还原**：每个被修改的文件生成 `<文件名>.backup-byok-<tag>-<时间戳>`；`uninstall` 按 agent-host → always-local → inject 的逆序还原，并删除 `extensions/cursor-plus/`。
-5. **不启动服务**：install 阶段不启动 BYOK server，本地服务由扩展在 Cursor 启动后激活。
-6. **不写入密钥**：`providers.json` 初始为空，API Key 由用户在设置面板或手动编辑写入。
-7. **不额外下载**：除 `npx` 拉取 npm 包本身外，install 不访问网络，VSIX 与模型目录都随包发布。
-8. **默认端口**：BYOK server 为 `127.0.0.1:39831`，collector 为 `127.0.0.1:14800`，可在 `~/.cursor-plus/routes.json` 中修改。
+1. 删除 `out/vs/workbench`、`extensions/cursor-always-local`、`extensions/cursor-agent-host`。
+2. 从快照复制这三个目录。
+3. 覆盖复制 `out/main.js`、`product.json`。
+4. 先校验关键文件 sha256；不一致时中止。
+5. 任何一步失败：保留快照、非零退出；重跑 install 可继续。
 
-## 附：执行顺序与备份标签
+## 7. 安装前 dry-run
 
-| 顺序 | 步骤 | 主要目标文件 | 备份标签 |
-|---|---|---|---|
-| 1 | 释放默认配置 | `~/.cursor-plus/*.json` | 无 |
-| 2 | 安装扩展 | `extensions/cursor-plus/` | 无 |
-| 3 | renderer hook | `workbench.desktop.main.js`、`workbench.glass.main.js`、`product.json` | `inject` |
-| 4 | always-local + 签名绕过 | `cursor-always-local/dist/main.js`、`extensionHostProcess.js`、`product.json` | `always-local` |
-| 5 | Agent Host | `cursor-agent-host/dist/main.js` 及内容命中的 chunk、`product.json` | `agent-host` |
+1. 有完整快照时，以快照文件为输入；没有快照时，以当前文件为输入。
+2. 在内存中依次执行：
+   - `transformInjectWorkbench`（desktop + glass，含 KaTeX SVG、glass allowlist、max-mode）
+   - `transformAlwaysLocal`
+   - `transformAgentHost`
+   - `transformLocalMode`
+3. 任一锚点失败：中止，不还原、不创建快照、不写盘。
+4. dry-run 通过后才释放配置、还原/创建快照并写盘。
+
+## 8. 安装扩展
+
+1. vsix 先解压到 `extensions/.cursor-plus-tmp-<pid>`。
+2. 解压成功后删除旧的 `extensions/cursor-plus/`，把临时目录改名为 `cursor-plus`。
+3. 解压失败时删除临时目录，旧扩展保持不变。
+4. 不再清理 `extensions/cursor2plus/`。
+
+## 9. 写入补丁
+
+1. `patchInject`：修改 `workbench.desktop.main.js` 与 `workbench.glass.main.js`。
+   - 包装 ConnectRPC transport。
+   - 改写 `X.aiService.refreshDefaultModels(` 调用点。
+   - 注入 agent host 拓扑守卫与 hook payload。
+   - 隐藏 MAX Mode 开关。
+   - 扩展 KaTeX 数学 SVG 白名单。
+   - 扩展 glass 扩展白名单。
+2. `patchAlwaysLocal`：修改 `cursor-always-local/dist/main.js` 与 `extensionHostProcess.js`。
+   - 注入共享 HTTP/1.1 router。
+   - 禁用 Agent WebSocket。
+   - 在 activate 开头等待 BYOK server。
+   - 写入扩展签名绕过 `if(!1)`。
+3. `patchAgentHost`：修改 `cursor-agent-host/dist/main.js` 与内容命中的 chunk。
+   - 注入 HTTP/1.1 router 与 activate 等待。
+   - 禁用 WebSocket。
+   - 注入 turn 路由守卫。
+4. 每个 patch 模块导出 `transformXxx` 纯函数；check 与 dry-run 只调用 transform，`patchXxx` 负责写盘和更新 checksum。
+5. `updateChecksums` 不再为 `product.json` 创建 tag 备份；`product.json` 由整组快照负责还原。
+
+## 10. local-mode
+
+1. `~/.cursor-plus/config.json` 的 `localMode` 是唯一状态源。
+2. 目标文件：
+   - `out/main.js`
+   - `workbench.desktop.main.js`
+   - `workbench.glass.main.js`
+   - `extensionHostProcess.js`
+3. 安装/卸载末尾按 config 归一化：
+   - 已是目标态 → 跳过。
+   - 恰好 1 处反向标记 → 翻转 `localMode:!1` / `localMode:!0`。
+   - 两种标记都没有，或同向多处 → 报错。
+4. `local-mode` / `local-mode-off` 先写 config，再对 4 个文件执行同样的归一化。
+5. 不再使用 tag 备份。
+
+## 11. install 执行顺序
+
+1. 定位 Cursor。
+2. 版本闸门。
+3. 读取 commit，缺失报错。
+4. 只读校验 `config.json`。
+5. 计算并检查快照。
+6. 内存 dry-run。
+7. 释放 `~/.cursor-plus` 默认配置。
+8. 还原或创建快照。
+9. 解压替换 `extensions/cursor-plus/`。
+10. 写入 renderer / always-local / agent-host 补丁。
+11. 按 config 归一化 local-mode。
+12. 打印完成信息和快照路径，提示重启 Cursor。
+
+## 12. uninstall 执行顺序
+
+1. 定位 Cursor。
+2. 版本闸门。
+3. 读取 commit，缺失报错。
+4. 只读校验 `config.json`。
+5. 校验当前版本 + commit 的快照：
+   - 缺失或校验失败：中止，不删除扩展，打印快照与扩展路径。
+6. 删除 `extensions/cursor-plus/`。
+7. 还原 5 个快照项。
+8. 按 `config.json` 归一化 local-mode。
+9. 保留快照目录，打印路径；彻底清理由用户手动删除。
+
+## 13. status 与 check
+
+### status
+
+只报告事实：
+
+1. Cursor 路径、版本、是否匹配支持版本。
+2. `product.json.commit` 是否存在。
+3. 当前快照路径、manifest 状态、版本、commit、items 统计。
+4. `extensions/cursor-plus/` 是否存在。
+5. 5 个配置文件是否存在，`config.json` 的 `localMode` 值。
+6. 用只读标记判断 desktop、glass、always-local、agent-host 是否带补丁标记。
+7. 退出码：全部健康为 0；版本、commit、快照、扩展、配置文件或补丁标记任一异常为 1。
+
+### check
+
+1. 先过版本闸门和 commit 检查。
+2. 有完整快照时以快照文件为输入，否则以当前文件为输入。
+3. 在内存中跑全部 transform，不写盘。
+4. 当前文件已带补丁标记且没有快照时，提示重装受支持的 Cursor 后重新 install，或使用干净副本。
+5. check 验证的是“当前 bundle 是否可被补丁”，不代表当前安装完整。
+
+## 14. 运行前提与副作用
+
+1. **退出 Cursor**：安装或卸载前先完全退出 Cursor，避免 Windows 文件锁和目录替换失败。
+2. **写权限**：installer 直接修改 Cursor 安装目录，Linux 下 `/opt/Cursor` 通常需要 root 权限。
+3. **`sqlite3` 可选**：缺失时 `byokMode` 兜底为 1。
+4. **`routes.json` 每次 install 被覆盖**：手改的重定向白名单会被重置；`providers.json`、`web-tools.json`、`config.json` 保留用户内容。
+5. **快照保留**：uninstall 不删除 `~/.cursor-plus/install-backup/`；不同版本/commit 的快照会累积。
+6. **不启动服务**：install 阶段不启动 BYOK server，本地服务由扩展在 Cursor 启动后激活。
+7. **不写入密钥**：`providers.json` 初始为空。
+8. **不额外下载**：除 `npx` 拉取 npm 包本身外，install 不访问网络。
+9. **默认端口**：BYOK server 为 `127.0.0.1:39831`，collector 为 `127.0.0.1:14800`。
+10. **路径空格**：快照目录名包含空格，shell 示例必须加引号。
+
+## 附：执行顺序与目标文件
+
+| 顺序 | 步骤 | 主要目标 |
+|---|---|---|
+| 1 | 版本/commit 闸门 | `<appRoot>/package.json`、`<appRoot>/product.json` |
+| 2 | 配置释放 | `~/.cursor-plus/*.json` |
+| 3 | 快照 | `~/.cursor-plus/install-backup/<version> - <commit>/` |
+| 4 | 扩展 | `extensions/cursor-plus/` |
+| 5 | renderer hook | `workbench.desktop.main.js`、`workbench.glass.main.js` |
+| 6 | always-local | `cursor-always-local/dist/main.js`、`extensionHostProcess.js` |
+| 7 | Agent Host | `cursor-agent-host/dist/main.js` 及命中 chunk |
+| 8 | local-mode | `config.json` + 4 个 bundle |

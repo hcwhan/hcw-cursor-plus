@@ -1,23 +1,37 @@
 /**
- * cursor-plus check — dry-run verify all AST patch targets are matchable
+ * cursor-plus check — 只读验证当前 bundle 是否可被补丁。
+ *
+ * 有完整快照时以快照文件为输入，没有快照时以当前文件为输入。
+ * 不写盘、不更新 product.json。
  */
 import { existsSync, readFileSync } from 'fs';
-import { findCursorPathsDetailed, formatDiagnostic } from './detect.js';
-import { checkAlwaysLocalPatch } from './patch-always-local.js';
-import { checkAgentHostPatch } from './patch-agent-host.js';
+import { join } from 'path';
+import { findCursorPathsDetailed, formatDiagnostic, assertSupportedCursor } from './detect.js';
 import {
-  inspectGlassExtensionAllowlist,
-  inspectHookPayload,
-  inspectKatexMathSvgSanitizer,
-  inspectMaxModeToggle,
-  isInjectCurrent,
-  isInjectPatched,
-} from './patch-inject.js';
-import { isAgentHostTopologyGuarded, locateTopologyRhs } from './agent-host-topology.js';
+  inspectBackup,
+  backupSourcePaths,
+  readCursorCommit,
+} from './folder-backup.js';
+import { hasInjectMarker, transformInjectWorkbench } from './patch-inject.js';
+import { transformAlwaysLocal } from './patch-always-local.js';
+import { transformAgentHost } from './patch-agent-host.js';
+import { readLocalModeConfig, transformLocalMode } from './patch-local-mode.js';
+import { hasRouterMarker } from './node-http11-router.js';
 
 const ok = s => `\x1b[32m✓ ${s}\x1b[0m`;
 const fail = s => `\x1b[31m✗ ${s}\x1b[0m`;
 const info = s => `\x1b[34m[>]\x1b[0m ${s}`;
+
+const LOCAL_MODE_FILES = [
+  'out/main.js',
+  'out/vs/workbench/workbench.desktop.main.js',
+  'out/vs/workbench/workbench.glass.main.js',
+  'out/vs/workbench/api/node/extensionHostProcess.js',
+];
+
+function readSource(filePath) {
+  return readFileSync(filePath, 'utf-8');
+}
 
 export async function check() {
   const { paths, diagnostic } = findCursorPathsDetailed();
@@ -25,141 +39,95 @@ export async function check() {
     console.log(fail('Cursor installation not found'));
     console.log();
     console.log(formatDiagnostic(diagnostic));
+    process.exitCode = 1;
+    return;
+  }
+
+  try {
+    assertSupportedCursor(paths);
+    console.log(ok(`Cursor version: ${paths.cursorVersion}`));
+    console.log(ok(`Cursor commit: ${readCursorCommit(paths)}`));
+  }
+  catch (error) {
+    console.log(fail(error.message));
+    process.exitCode = 1;
     return;
   }
 
   console.log(info(`Cursor: ${paths.appRoot}`));
-  console.log();
+
+  let sourcePaths = paths;
+  try {
+    const backup = inspectBackup(paths);
+    if (backup.state === 'ready') {
+      sourcePaths = backupSourcePaths(paths, backup.root);
+      console.log(ok(`Backup input: ${backup.root}`));
+    }
+    else if (backup.state === 'invalid') {
+      console.log(fail(`Backup invalid: ${backup.reason}`));
+      process.exitCode = 1;
+      return;
+    }
+    else {
+      console.log(info(`Backup: ${backup.state}; verifying current files`));
+      const patched = [sourcePaths.workbenchJs, sourcePaths.glassJs, sourcePaths.alwaysLocalMain, sourcePaths.agentHostMain]
+        .filter(filePath => existsSync(filePath))
+        .some(filePath => {
+          const source = readSource(filePath);
+          return hasInjectMarker(source) || hasRouterMarker(source);
+        });
+      if (patched) {
+        console.log(fail(`当前文件已带补丁标记且没有快照，无法安全还原；请重装 Cursor ${paths.cursorVersion} 后重新 install，或使用干净 Cursor 副本`));
+        process.exitCode = 1;
+        return;
+      }
+    }
+  }
+  catch (error) {
+    console.log(fail(error.message));
+    process.exitCode = 1;
+    return;
+  }
 
   let allOk = true;
+  const report = (label, action) => {
+    try {
+      action();
+      console.log(ok(label));
+    }
+    catch (error) {
+      console.log(fail(`${label}: ${error.message}`));
+      allOk = false;
+    }
+  };
 
-  // 1. Renderer hook anchor (inject patch) — desktop + glass
-  for (const [file, label] of [[paths.workbenchJs, 'desktop'], [paths.glassJs, 'glass']]) {
-    if (!existsSync(file)) {
-      console.log(fail(`${label} workbench not found: ${file}`));
-      allOk = false;
-      continue;
+  report('Renderer hook (desktop)', () => transformInjectWorkbench(readSource(sourcePaths.workbenchJs), 'desktop', null));
+  report('Renderer hook (glass)', () => transformInjectWorkbench(readSource(sourcePaths.glassJs), 'glass', null));
+  report('Always-local router', () => transformAlwaysLocal(readSource(sourcePaths.alwaysLocalMain), null));
+  report('Signature bypass', () => {
+    const source = readSource(sourcePaths.extensionHostJs);
+    if (!/if\(!\w\.valid\)/.test(source) && !source.includes('if(!1)')) {
+      throw new Error('Signature validation pattern not found');
     }
-    const wb = readFileSync(file, 'utf-8');
-    // 远端窗口 agent host 拓扑守卫: 干跑定位判定点, 与 hook 注入同批写入
-    if (isAgentHostTopologyGuarded(wb)) {
-      console.log(ok(`Agent host topology (${label}): guarded`));
-    }
-    else {
-      try {
-        console.log(ok(`Agent host topology (${label}): matchable (RHS "${locateTopologyRhs(wb, label).rhs}")`));
-      }
-      catch (error) {
-        console.log(fail(`Agent host topology (${label}): ${error.message}`));
-        allOk = false;
-      }
-    }
-    // 与 patch-inject.js 的 ANCHORS 保持一致: 只取文件名部分.
-    if (isInjectCurrent(wb)) {
-      console.log(ok(`Renderer hook (${label}): payload + active transport call site`));
-    }
-    else if (isInjectPatched(wb)) {
-      console.log(fail(`Renderer hook (${label}) is outdated (installed by an older cursor-plus) — run "cursor-plus update"`));
-      allOk = false;
-      continue;
-    }
-    else if (wb.includes('__byokWrapTransport') || wb.includes('CURSOR-BYOK-HOOK-START')) {
-      console.log(fail(`Renderer hook (${label}) is partial (payload/call-site mismatch)`));
-      allOk = false;
-      continue;
-    }
-    else {
-      const anchors = [
-        'callback-client.js',
-        'promise-client.js',
-      ];
-      const found = anchors.find(a => wb.includes(a));
-      if (found) {
-        console.log(ok(`Inject anchor (${label}): "${found}"`));
-      } else {
-        console.log(fail(`Inject anchor (${label}) not found`));
-        allOk = false;
-      }
-    }
+  });
+  report('Agent Host transport', () => transformAgentHost(sourcePaths, null));
 
-    if (isInjectPatched(wb)) {
-      const payload = inspectHookPayload(wb);
-      if (payload.ok) {
-        console.log(ok(`Renderer hook payload (${label}): parses`));
-      }
-      else {
-        console.log(fail(`Renderer hook payload (${label}): ${payload.error}`));
-        allOk = false;
-      }
-    }
-
-    const hookInstalled = isInjectPatched(wb);
-    const maxMode = inspectMaxModeToggle(wb);
-    if (maxMode.ok && (!hookInstalled || maxMode.patched)) {
-      console.log(ok(`MaxMode toggle (${label}): ${maxMode.patched ? 'patched' : 'matchable'}`));
-    }
-    else {
-      console.log(fail(`MaxMode toggle (${label}): ${maxMode.ok ? 'not patched' : 'target not found'}`));
-      allOk = false;
-    }
-
-    const katex = inspectKatexMathSvgSanitizer(wb);
-    if (katex.ok && (!hookInstalled || katex.patched)) {
-      console.log(ok(`KaTeX SVG allowlist (${label}): ${katex.patched ? 'patched' : 'matchable'}`));
-    }
-    else {
-      console.log(fail(`KaTeX SVG allowlist (${label}): ${katex.ok ? 'not patched' : 'target not found'}`));
-      allOk = false;
-    }
-
-    const glassAllowlist = inspectGlassExtensionAllowlist(wb);
-    if (glassAllowlist.ok && (!hookInstalled || glassAllowlist.patched)) {
-      console.log(ok(`Glass extension allowlist (${label}): ${glassAllowlist.patched ? 'patched' : 'matchable'}`));
-    }
-    else {
-      console.log(fail(`Glass extension allowlist (${label}): ${glassAllowlist.ok ? 'not patched' : 'target not found'}`));
-      allOk = false;
-    }
+  let localModeEnabled = false;
+  try {
+    localModeEnabled = readLocalModeConfig().localMode;
+    console.log(ok(`config.localMode: ${localModeEnabled}`));
   }
-
-  // 2. Signature bypass pattern
-  if (existsSync(paths.extensionHostJs)) {
-    const eh = readFileSync(paths.extensionHostJs, 'utf-8');
-    const hasSigPattern = /if\(!\w\.valid\)/.test(eh);
-    const alreadyBypassed = eh.includes('if(!1)') && !hasSigPattern;
-    if (hasSigPattern || alreadyBypassed) {
-      console.log(ok(`Sig bypass: ${alreadyBypassed ? 'already applied' : 'pattern found'}`));
-    } else {
-      console.log(fail('Sig bypass pattern not found'));
-      allOk = false;
-    }
-  }
-  else {
-    console.log(fail('extensionHostProcess.js not found'));
+  catch (error) {
+    console.log(fail(`config.localMode: ${error.message}`));
     allOk = false;
   }
-
-  // 3. Legacy Agent process: executable HTTP/1.1 router + wait
-  const alwaysLocalOk = checkAlwaysLocalPatch(paths, s => console.log(info(s)));
-  if (!alwaysLocalOk) allOk = false;
-
-  // 4. Independent Agent Host process: semantic network target + no WebSocket
-  console.log(info('[check] Verifying cursor-agent-host transport coverage...'));
-  const agentHostOk = checkAgentHostPatch(paths, s => console.log(info(s)));
-  if (!agentHostOk) allOk = false;
-
-  // 5. cursor-always-local main.js
-  if (existsSync(paths.alwaysLocalMain)) {
-    console.log(ok('cursor-always-local main.js found'));
-  } else {
-    console.log(fail('cursor-always-local main.js not found'));
-    allOk = false;
+  for (const relativePath of LOCAL_MODE_FILES) {
+    report(`local-mode: ${relativePath}`, () => {
+      transformLocalMode(readSource(join(sourcePaths.appRoot, relativePath)), localModeEnabled);
+    });
   }
 
   console.log();
-  if (allOk) {
-    console.log(ok('All patch targets matchable'));
-  } else {
-    console.log(fail('Some targets not matchable — install may fail'));
-  }
+  console.log(allOk ? ok('All patch targets matchable') : fail('Some targets not matchable — install may fail'));
+  if (!allOk) process.exitCode = 1;
 }

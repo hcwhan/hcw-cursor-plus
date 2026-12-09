@@ -1,35 +1,20 @@
 /**
- * Local Mode Patcher — 独立补丁
+ * Local Mode Patch — 由 ~/.cursor-plus/config.json 的 localMode 字段驱动。
  *
- * 翻转 Cursor 内置的 buildFlags.localMode 编译标志:
- *   localMode:!1 → localMode:!0
+ * 只翻转 Cursor buildFlags.localMode:
+ *   localMode:!1 (off) ↔ localMode:!0 (on)
  *
- * 影响所有进程的构建产物:
- *   - main.js (主进程: Sentry/更新 URL)
- *   - workbench.desktop.main.js (Editor Window: Agent 运行/模型/遥测/UI)
- *   - workbench.glass.main.js (Agent Window: 同上)
- *   - extensionHostProcess.js (EHP: agentExecProvider.runLocalAgent)
- *
- * 启用后 Cursor 进入 Local Agent 模式:
- *   - Agent 运行走 extension host 内的 agentExecProvider，直接调 LLM API
- *   - 模型列表从 storage.localProviderModelIds 读取
- *   - Settings UI 显示 Local Agent Configuration Modal
- *   - 通过 CURSOR_LOCAL_AGENT_BASE_URL / CURSOR_LOCAL_AGENT_API_KEY 环境变量配置
- *   - 或通过 Settings UI 的 Base URL + API Key 输入框配置
- *
- * 此补丁独立于 inject/always-local 补丁管线:
- *   - 使用独立的 backup tag 'local-mode'
- *   - 可单独 install/uninstall
- *   - 不影响 BYOK Server 的 ConnectRPC 代理方案
+ * 目标文件：
+ *   - out/main.js
+ *   - out/vs/workbench/workbench.desktop.main.js
+ *   - out/vs/workbench/workbench.glass.main.js
+ *   - out/vs/workbench/api/node/extensionHostProcess.js
  */
-import { existsSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { createBackup } from './backup.js';
+import { CONFIG_FILE_NAME, DEFAULT_CONFIG } from './defaults.js';
+import { CURSOR_PLUS_DIR } from './routes.js';
 import { updateChecksums } from './checksum.js';
-
-const TAG = 'local-mode';
-const PATTERN = 'localMode:!1';
-const REPLACEMENT = 'localMode:!0';
 
 const TARGET_FILES = [
   'out/main.js',
@@ -38,47 +23,111 @@ const TARGET_FILES = [
   'out/vs/workbench/api/node/extensionHostProcess.js',
 ];
 
-export function patchLocalMode(paths, log) {
-  log?.('[local-mode] Patching buildFlags.localMode...');
+const OFF_FLAG = 'localMode:!1';
+const ON_FLAG = 'localMode:!0';
 
-  let patched = 0;
-  const modifiedFiles = [];
-
-  for (const rel of TARGET_FILES) {
-    const filePath = join(paths.appRoot, rel);
-    if (!existsSync(filePath)) {
-      log?.(`  [local-mode] ${rel}: not found, skipping`);
-      continue;
-    }
-
-    const code = readFileSync(filePath, 'utf-8');
-    if (code.includes(REPLACEMENT)) {
-      log?.(`  [local-mode] ${rel}: already patched`);
-      patched++;
-      continue;
-    }
-    if (!code.includes(PATTERN)) {
-      log?.(`  [local-mode] ${rel}: pattern not found, skipping`);
-      continue;
-    }
-
-    createBackup(filePath, TAG, log);
-    writeFileSync(filePath, code.replace(PATTERN, REPLACEMENT));
-    modifiedFiles.push(filePath);
-    patched++;
-    log?.(`  [local-mode] ${rel}: patched`);
+function countOccurrences(source, needle) {
+  let count = 0;
+  let index = 0;
+  while ((index = source.indexOf(needle, index)) !== -1) {
+    count++;
+    index += needle.length;
   }
-
-  if (modifiedFiles.length > 0) {
-    updateChecksums(paths, modifiedFiles, TAG, log);
-  }
-
-  log?.(`[local-mode] Done (${patched}/${TARGET_FILES.length} files)`);
-  return patched;
+  return count;
 }
 
-export function isLocalModePatched(paths) {
-  const mainJs = join(paths.appRoot, TARGET_FILES[0]);
-  if (!existsSync(mainJs)) return false;
-  return readFileSync(mainJs, 'utf-8').includes(REPLACEMENT);
+/**
+ * 单文件三态归一化：
+ *   - 已是目标态 → changed=false
+ *   - 恰好 1 处反向标记且无目标标记 → 翻转
+ *   - 两种标记都没有 → 报错
+ *   - 同向多处或两种同时存在 → 报错
+ */
+export function transformLocalMode(source, enabled) {
+  const targetFlag = enabled ? ON_FLAG : OFF_FLAG;
+  const reverseFlag = enabled ? OFF_FLAG : ON_FLAG;
+  const targetCount = countOccurrences(source, targetFlag);
+  const reverseCount = countOccurrences(source, reverseFlag);
+
+  if (targetCount === 1 && reverseCount === 0) {
+    return { source, changed: false };
+  }
+  if (targetCount === 0 && reverseCount === 1) {
+    return { source: source.replace(reverseFlag, targetFlag), changed: true };
+  }
+  if (targetCount === 0 && reverseCount === 0) {
+    throw new Error(`localMode flag not found (${OFF_FLAG} / ${ON_FLAG})`);
+  }
+  throw new Error(`localMode flag ambiguous (target=${targetCount}, reverse=${reverseCount})`);
+}
+
+export function readLocalModeConfig() {
+  const configPath = join(CURSOR_PLUS_DIR, CONFIG_FILE_NAME);
+  if (!existsSync(configPath)) {
+    return { ...DEFAULT_CONFIG };
+  }
+  let config;
+  try {
+    config = JSON.parse(readFileSync(configPath, 'utf-8'));
+  }
+  catch (error) {
+    throw new Error(`无法解析 ${configPath}: ${error.message}`);
+  }
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error(`${configPath} 必须是 JSON 对象`);
+  }
+  if (config.localMode !== undefined && typeof config.localMode !== 'boolean') {
+    throw new Error(`${configPath} 的 localMode 必须是布尔值`);
+  }
+  return { ...DEFAULT_CONFIG, ...config };
+}
+
+function writeLocalModeConfig(enabled) {
+  mkdirSync(CURSOR_PLUS_DIR, { recursive: true });
+  const configPath = join(CURSOR_PLUS_DIR, CONFIG_FILE_NAME);
+  let config = {};
+  if (existsSync(configPath)) {
+    try {
+      config = JSON.parse(readFileSync(configPath, 'utf-8'));
+    }
+    catch (error) {
+      throw new Error(`无法解析 ${configPath}: ${error.message}`);
+    }
+    if (!config || typeof config !== 'object' || Array.isArray(config)) {
+      throw new Error(`${configPath} 必须是 JSON 对象`);
+    }
+    if (config.localMode !== undefined && typeof config.localMode !== 'boolean') {
+      throw new Error(`${configPath} 的 localMode 必须是布尔值`);
+    }
+  }
+  const next = { ...config, localMode: enabled };
+  writeFileSync(configPath, JSON.stringify(next, null, 2) + '\n', 'utf-8');
+}
+
+export function applyLocalMode(paths, enabled, log) {
+  const modified = [];
+  for (const relativePath of TARGET_FILES) {
+    const filePath = join(paths.appRoot, relativePath);
+    if (!existsSync(filePath)) {
+      throw new Error(`local-mode target not found: ${filePath}`);
+    }
+    const source = readFileSync(filePath, 'utf-8');
+    const result = transformLocalMode(source, enabled);
+    if (!result.changed) {
+      log?.(`  [local-mode] ${relativePath}: already ${enabled ? 'on' : 'off'}`);
+      continue;
+    }
+    writeFileSync(filePath, result.source);
+    modified.push(filePath);
+    log?.(`  [local-mode] ${relativePath}: ${enabled ? 'off → on' : 'on → off'}`);
+  }
+  if (modified.length > 0) {
+    updateChecksums(paths, modified, log);
+  }
+}
+
+export function setLocalMode(paths, enabled, log) {
+  writeLocalModeConfig(enabled);
+  applyLocalMode(paths, enabled, log);
+  log?.(`[local-mode] ${enabled ? 'enabled' : 'disabled'}`);
 }

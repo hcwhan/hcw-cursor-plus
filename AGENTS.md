@@ -3,9 +3,9 @@
 
 ## Cursor 版本支持范围
 
-本仓库只保证支持一个明确的 Cursor 版本。当前支持版本为 **Cursor 3.31.15**。
+本仓库只保证支持一个明确的 Cursor 版本。当前支持版本记录在 `installer/src/cursor-version.json`，install、uninstall、check 会精确匹配，不匹配直接退出。
 
-版本号以本文件为准。升级 Cursor 版本时，先更新本文件，再同步修改 installer 的 patch 锚点，以及 `README.md`、`README_CN.md` 中的兼容版本说明。
+升级 Cursor 版本时，先更新 `installer/src/cursor-version.json`，再同步修改 installer 的 patch 锚点，以及 `README.md` 中的兼容版本说明。
 
 ## 安装包下载链接推导
 
@@ -27,37 +27,40 @@ Cursor 的下载地址由 commit sha 与版本号共同决定，下载 API 只�
 
 4. 文件名前缀随版本变化：3.31.15 使用 `Cursor` 前缀，3.33.38 起改为 `GrokBuild` 前缀（如 `GrokBuildSetup-x64-3.33.38.exe`、`GrokBuild-darwin-arm64.dmg`），不同版本之间不能直接套用前缀。macOS 的 dmg 文件名不含版本号。
 5. 拼接出的地址先用 `curl -sI <url>` 确认返回 200，并记录 `content-length`；下载完成后比对实际文件大小。deb 可再用 AUR `.SRCINFO` 中的 sha512 校验。
-6. 当前支持版本 3.31.15 的 commit sha 为 `3eb8c13390837371c7c2f2013dc57fdbc802c753`。安装包按系统存放在 `packages/linux/`、`packages/windows/`、`packages/macos/`；该目录已被 `.gitignore` 忽略，不随仓库分发，需要时按上述模板自行下载。
+6. 当前支持版本 3.31.15 的下载 commit sha 为 `3eb8c13390837371c7c2f2013dc57fdbc802c753`。下载 sha 只用于拼接安装包地址；安装器快照目录使用 `<appRoot>/product.json` 的 `commit` 字段，两者可能不同。安装包按系统存放在 `packages/linux/`、`packages/windows/`、`packages/macos/`；该目录已被 `.gitignore` 忽略，不随仓库分发，需要时按上述模板自行下载。
 
 ## 兼容代码策略
 
 1. 只为当前指定版本保留必要逻辑。
 2. 为其他 Cursor 版本保留的兼容分支、备选锚点、回退路径不需要保留，遇到时可以直接删除。
 3. 不为未指定的 Cursor 版本新增兼容代码。
-4. 安装和升级路径必需的旧扩展目录清理逻辑不在删除范围内。
-5. 删除兼容代码后，当前版本的 install、uninstall、check 必须保持可用。
+4. 删除兼容代码后，当前版本的 install、uninstall、check 必须保持可用。
 
 ## 幂等性策略
 
-1. 不在入口或上层流程用“已安装”“已初始化”“版本相同”等粗粒度状态预检查直接跳过整个流程。
-2. 每个最底层操作自行保证幂等：重复执行必须收敛到同一结果，不产生重复注入、重复备份、重复目录项或重复配置项。
-3. 底层操作可以在自身目标已正确时跳过该操作，但上层编排必须继续执行后续操作。
-4. 部分状态损坏或版本升级时，由底层操作就地修复，不要求用户先执行 uninstall 或 update。
-5. 安装、卸载、补丁注入、配置释放、checksum 更新、旧目录清理都按此规则处理。
-6. 验证时至少连续执行两次同一命令：第二次不得改变文件内容、配置和备份；构造部分缺失状态时应能自动修复。
+1. install 以“原始文件快照 + 每次先还原再重打”实现收敛，不依赖补丁自身的已安装判断。
+2. 程序文件快照保存在 `~/.cursor-plus/install-backup/<Cursor 版本> - <product.json commit>/`，只在快照不存在时创建；存在时先校验 manifest，再整组还原。
+3. 补丁函数每次都对还原后的原始文件无条件执行；重复 install 不得叠加 hook、router 或 wait 标记。
+4. 扩展目录每次解压到临时目录后替换；`~/.cursor-plus` 中 `routes.json`、`models-catalog.json` 每次重写，`providers.json`、`web-tools.json`、`config.json` 存在即保留。
+5. 快照创建先写 `phase=creating`，复制完成后改为 `phase=complete`；`phase=creating` 时下次 install 删除重建；manifest 缺失或校验失败时中止，不用当前文件重建。
+6. local-mode 以 `~/.cursor-plus/config.json` 为唯一状态源；install、uninstall、`local-mode`、`local-mode-off` 都按该值归一化 4 个目标文件。
+7. 重复执行 install 后，程序文件逐字节一致、快照不新增、用户配置不变。
+8. 升级 Cursor 前必须先执行 uninstall；新版本不受支持时 install 直接退出。
 
 ## Patch 修改约定
 
 1. 以当前 Cursor 版本的实际 bundle 定位锚点，不根据历史版本推断。
-2. 修改 `installer/src` 下的 patch 后，先构建 installer，再执行：
+2. 补丁注入不要求自身幂等；install 先还原快照，再重新生成，保证不叠加。
+3. patch 模块拆出 `transformXxx` 纯函数；check 和 install dry-run 只调用 transform，不写盘。
+4. 修改 `installer/src` 下的 patch 后，先构建 installer，再执行：
    - `node installer/dist/cli.cjs check`
-   - 在临时目录对当前版本执行完整 install，并确认 check、status 通过。
-3. 锚点不匹配时，明确报错或记录跳过原因，不静默假设兼容。
-4. patch 注入必须自身幂等，不依赖上层提前跳过；重复执行不得叠加 hook、router 或 wait 标记。
+   - 在临时目录对当前版本执行完整 install 两次，确认第二次程序文件内容一致、快照不新增，再执行 uninstall 验证还原。
+5. 锚点不匹配时明确报错，不静默假设兼容。
 
 ## 目录说明
 
 1. `installer/`：安装器、patch 逻辑和 VSIX 打包。
 2. `extension/`：Cursor 扩展源码和 BYOK server。
-3. `README.md`、`README_CN.md`：用户文档，兼容版本说明需要与本文件同步。
+3. `README.md`：中文用户文档（默认），兼容版本说明需要与本文件同步。
 4. `packages/`：按系统（`linux/`、`windows/`、`macos/`）存放当前支持版本的官方安装包（deb、AppImage、rpm、exe、dmg）；该目录已被 `.gitignore` 忽略，内容需要自行下载。
+5. `~/.cursor-plus/`：用户配置目录；`config.json` 保存 local-mode 状态，`install-backup/` 保存程序文件快照。

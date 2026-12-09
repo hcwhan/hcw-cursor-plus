@@ -10,19 +10,16 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'fs';
 import { basename, dirname, join } from 'path';
 import * as acorn from 'acorn';
-import { createBackup } from './backup.js';
 import { updateChecksums } from './checksum.js';
 import { hasActivateWait, injectActivateWait } from './patch-always-local.js';
-import { buildNodeHttp11RouterPayload, isNodeHttp11RouterPatched, stripLegacyRouterPayload } from './node-http11-router.js';
-import { assertTurnRouteShape, guardTurnRoute, isTurnRouteGuarded, mayContainTurnRoute } from './agent-turn-route-guard.js';
+import { buildNodeHttp11RouterPayload, isNodeHttp11RouterPatched } from './node-http11-router.js';
+import { assertTurnRouteShape, guardTurnRoute, mayContainTurnRoute } from './agent-turn-route-guard.js';
 import {
   disableAgentWebSocket,
   hasAgentWebSocketStack,
-  isAgentWebSocketDisabled,
 } from './agent-websocket-guard.js';
 
-export { disableAgentWebSocket, hasAgentWebSocketStack, isAgentWebSocketDisabled };
-const TAG = 'agent-host';
+export { disableAgentWebSocket, hasAgentWebSocketStack };
 export const AGENT_HOST_ROUTER_MARKER = '__byokAgentHostUrlRewrite';
 
 const ENTRY_FINGERPRINTS = [
@@ -99,7 +96,7 @@ function buildAgentHostRouter() {
   });
 }
 
-function prepareAgentHostPatch(paths, log) {
+export function transformAgentHost(paths, log) {
   if (!hasValidPackage(paths)) throw new Error('cursor-agent-host package fingerprint mismatch');
 
   const originalEntry = readFileSync(paths.agentHostMain, 'utf-8');
@@ -114,16 +111,18 @@ function prepareAgentHostPatch(paths, log) {
   }
   const patchedByFile = new Map(originalByFile);
 
-  // 先剥离旧版本路由块, 避免新旧 payload 叠加 (见 node-http11-router.js stripLegacyRouterPayload)
-  let entry = stripLegacyRouterPayload(patchedByFile.get(paths.agentHostMain));
-  if (!isNodeHttp11RouterPatched(entry, AGENT_HOST_ROUTER_MARKER)) {
-    entry = buildAgentHostRouter() + entry;
-    log?.('  Agent Host HTTP/1.1 whitelist router injected');
-  }
+  let entry = buildAgentHostRouter() + patchedByFile.get(paths.agentHostMain);
+  log?.('  Agent Host HTTP/1.1 whitelist router injected');
 
   const waited = injectActivateWait(entry, 'agent-host', log);
   if (!waited.ok) throw new Error('cursor-agent-host activate function not found');
   entry = waited.source;
+  if (!isNodeHttp11RouterPatched(entry, AGENT_HOST_ROUTER_MARKER)) {
+    throw new Error('Agent Host HTTP/1.1 router verification failed');
+  }
+  if (!hasActivateWait(entry)) {
+    throw new Error('Agent Host activate wait verification failed');
+  }
   patchedByFile.set(paths.agentHostMain, entry);
 
   let websocketTargets = 0;
@@ -135,6 +134,9 @@ function prepareAgentHostPatch(paths, log) {
     patchedByFile.set(file, disabled.source);
     log?.(`  Agent WebSocket disabled in content-matched chunk: ${basename(file)}`);
   }
+  if (websocketTargets === 0) {
+    throw new Error('Agent Host WebSocket selector not found');
+  }
 
   // Turn 路由守卫: BYOK 接管 RunSSE 时把 managed-local eligible 改走 connect。
   // 守卫按内容扫描全部 dist 文件。
@@ -145,7 +147,7 @@ function prepareAgentHostPatch(paths, log) {
     if (!mayContainTurnRoute(source)) continue;
     if (!originalByFile.has(file)) originalByFile.set(file, readFileSync(file, 'utf-8'));
     const guarded = guardTurnRoute(source, basename(file));
-    if (guarded.changed || guarded.guarded) turnRouteTargets++;
+    if (guarded.changed) turnRouteTargets++;
     if (guarded.changed) {
       patchedByFile.set(file, guarded.source);
       log?.(`  Agent Host turn route guarded (BYOK → connect): ${basename(file)}`);
@@ -165,133 +167,16 @@ export function patchAgentHost(paths, log) {
   }
 
   log?.('[agent-host] Patching independent Agent Host transport...');
-  const prepared = prepareAgentHostPatch(paths, log);
+  const prepared = transformAgentHost(paths, log);
   const modified = [];
 
   for (const [file, source] of prepared.patchedByFile) {
     if (source === prepared.originalByFile.get(file)) continue;
-    createBackup(file, TAG, log);
     writeFileSync(file, source);
     modified.push(file);
   }
 
-  if (modified.length === 0) {
-    log?.('[agent-host] Already fully patched');
-    return false;
-  }
-
-  updateChecksums(paths, modified, TAG, log);
+  updateChecksums(paths, modified, log);
   log?.(`[agent-host] Done (${modified.length} file(s), ${prepared.networkTargets.length} network chunk(s), ${prepared.websocketTargets} WebSocket chunk(s))`);
   return true;
-}
-
-export function inspectAgentHostPatch(paths) {
-  const present = hasAgentHost(paths);
-  const errors = [];
-  if (!present) errors.push('cursor-agent-host not found');
-  const packageValid = hasValidPackage(paths);
-  if (!packageValid) errors.push('package fingerprint mismatch');
-  let entry = '';
-  try { entry = readFileSync(paths.agentHostMain, 'utf-8'); }
-  catch (error) { errors.push(error.message); }
-
-  const entryValid = Boolean(entry) && isAgentHostEntry(entry);
-  if (!entryValid) errors.push('entry fingerprint mismatch');
-  const router = Boolean(entry) && isNodeHttp11RouterPatched(entry, AGENT_HOST_ROUTER_MARKER);
-  const wait = Boolean(entry) && hasActivateWait(entry);
-
-  // Turn 路由守卫: 存在 eligible 分支的文件必须全部已守卫
-  let turnRoute = true;
-  try {
-    const distFiles = listDistJavaScript(paths).map(file => ({ file, source: readFileSync(file, 'utf-8') }));
-    assertTurnRouteShape(distFiles);
-    for (const { file, source } of distFiles) {
-      if (mayContainTurnRoute(source) && !isTurnRouteGuarded(source, basename(file))) turnRoute = false;
-    }
-  }
-  catch (error) {
-    turnRoute = false;
-    errors.push(error.message);
-  }
-  if (!turnRoute) errors.push('turn route not guarded (managed-local eligible reachable under BYOK)');
-
-  let networkTargets = [];
-  try { networkTargets = findAgentHostNetworkTargets(paths); }
-  catch (error) { errors.push(error.message); }
-  if (networkTargets.length === 0) errors.push('network transport chunk not found');
-
-  const websocketTargets = [];
-  let websocketDisabled = true;
-  for (const file of networkTargets) {
-    try {
-      const source = readFileSync(file, 'utf-8');
-      if (!hasAgentWebSocketStack(source)) continue;
-      websocketTargets.push(file);
-      if (!isAgentWebSocketDisabled(source, basename(file))) websocketDisabled = false;
-    }
-    catch (error) {
-      websocketDisabled = false;
-      errors.push(error.message);
-    }
-  }
-
-  const fullyPatched = present && packageValid && entryValid && router && wait && turnRoute
-    && networkTargets.length > 0 && websocketDisabled && errors.length === 0;
-  return {
-    present,
-    fullyPatched,
-    entryValid,
-    router,
-    wait,
-    turnRoute,
-    networkTargets,
-    websocketTargets,
-    websocketDisabled,
-    errors,
-  };
-}
-
-export function isAgentHostPatched(paths) {
-  return inspectAgentHostPatch(paths).fullyPatched;
-}
-
-export function checkAgentHostPatch(paths, log) {
-  if (!hasAgentHost(paths)) {
-    log?.('  [FAIL] cursor-agent-host not found');
-    return false;
-  }
-
-  const current = inspectAgentHostPatch(paths);
-  if (current.fullyPatched) {
-    log?.(`  Already patched: entry + ${current.networkTargets.length} content-matched network chunk(s)`);
-    return true;
-  }
-
-  try {
-    const prepared = prepareAgentHostPatch(paths, log);
-    log?.(`  [OK] Agent Host entry/router/activate target found`);
-    log?.(`  [OK] ${prepared.networkTargets.length} network chunk(s) found by semantic fingerprints`);
-    log?.(`  [OK] ${prepared.websocketTargets} WebSocket chunk(s) can be disabled`);
-    log?.(`  [OK] turn route guard target found in ${prepared.turnRouteTargets} file(s)`);
-    return true;
-  }
-  catch (error) {
-    log?.(`  [FAIL] ${error.message}`);
-    return false;
-  }
-}
-
-/** Discover original paths from tagged backups without relying on chunk IDs. */
-export function getAgentHostBackupTargets(paths) {
-  const targets = new Set();
-  if (paths.agentHostMain) targets.add(paths.agentHostMain);
-  const dist = agentHostDist(paths);
-  if (!existsSync(dist)) return [...targets];
-  const marker = `.backup-byok-${TAG}-`;
-  for (const entry of readdirSync(dist, { withFileTypes: true })) {
-    if (!entry.isFile()) continue;
-    const index = entry.name.indexOf(marker);
-    if (index > 0) targets.add(join(dist, entry.name.slice(0, index)));
-  }
-  return [...targets].sort();
 }

@@ -12,7 +12,10 @@
 export const CURSOR_PLUS_DIR_NAME = '.cursor-plus';
 export const ROUTES_FILE_NAME = 'routes.json';
 export const PROVIDERS_FILE_NAME = 'providers.json';
+export const CONFIG_FILE_NAME = 'config.json';
 export const DB_FILE_NAME = 'cursor.db';
+
+export const DEFAULT_CONFIG = { localMode: false };
 
 export const DEFAULT_HOST = '127.0.0.1';
 export const DEFAULT_PORT = 39831;

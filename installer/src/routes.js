@@ -6,10 +6,24 @@
  */
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
-import { homedir } from 'os';
+import { homedir, userInfo } from 'os';
 import { CURSOR_PLUS_DIR_NAME, ROUTES_FILE_NAME, DEFAULT_ROUTES } from './defaults.js';
 
-export const CURSOR_PLUS_DIR = join(homedir(), CURSOR_PLUS_DIR_NAME);
+/** sudo 执行时把配置目录解析到 SUDO_USER 的 home，避免写到 /root。 */
+export function resolveUserHome() {
+  if (process.platform !== 'win32'
+    && typeof process.getuid === 'function'
+    && process.getuid() === 0
+    && process.env.SUDO_USER) {
+    try {
+      return userInfo(process.env.SUDO_USER).homedir;
+    }
+    catch {}
+  }
+  return homedir();
+}
+
+export const CURSOR_PLUS_DIR = join(resolveUserHome(), CURSOR_PLUS_DIR_NAME);
 export const ROUTES_PATH = join(CURSOR_PLUS_DIR, ROUTES_FILE_NAME);
 
 /**
