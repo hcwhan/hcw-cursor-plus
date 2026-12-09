@@ -77,9 +77,20 @@ jobs:
           npm pack --dry-run --json 2>/dev/null > /tmp/pack.json
           node -e "const raw=require('/tmp/pack.json');const p=Array.isArray(raw)?raw[0]:(raw.files?raw:Object.values(raw).find(v=>v?.files));const ok=p?.files?.some(f=>f.path.startsWith('dist/'))&&p?.files?.some(f=>f.path.startsWith('vsix/'));if(!ok){console.error('missing dist/ or vsix/');process.exit(1)}console.log('files:',p.files.length,'size:',p.size)"
 
+
+      - name: Pack npm tarball
+        if: steps.check.outputs.should_publish == 'true'
+        working-directory: installer
+        run: npm pack
+
+      - name: Upload package artifact
+        if: steps.check.outputs.should_publish == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-package
+          path: installer/*.tgz
+
       - name: Publish to npm
         if: steps.check.outputs.should_publish == 'true'
         working-directory: installer
         run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
