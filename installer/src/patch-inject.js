@@ -334,300 +334,178 @@ function captureAiServiceRef(code, log) {
 /**
  * MAX Mode toggle 数据驱动隐藏 (AST 精确匹配)。
  *
- * 目标: MaxModeToggle 组件 (名为 Kec 等, 混淆后不固定)。
- * 识别方式: function 体内包含 `setMaxMode` + `"MAX Mode"` + 从 PY() 解构 state。
+ * 目标: MaxModeToggle 组件 (压缩后函数名不固定)。
+ * 识别方式: 从 setMaxMode 调用点向上定位无参函数, 函数体同时包含
+ *   maxModeToggleDisabled 与 { setMaxMode } = hook() 解构。
  *
  * 补丁: 在函数体开头注入 models 检查 guard —
- *   const{models:_ms}=PY();if(!_ms.some(_m=>_m._supportsMaxMode))return null;
+ *   const{models:_ms}=hook();if(!_ms.some(_m=>_m.name!=="default"&&_m.supportsMaxMode))return null;
  *
- * PY() 是 React context hook, 多次调用无副作用。
- * _supportsMaxMode 是 picker 内部 model 对象的属性 (从 proto supportsMaxMode 派生)。
+ * hook() 返回 ModelPickerContext, models 是当前可选模型数组。
+ * supportsMaxMode 是模型对象的公开属性。
  *
  * 效果: BYOK ON (所有模型 supportsMaxMode=false) → 组件返回 null → toggle 隐藏
  *        BYOK OFF (官方模型, 部分 supportsMaxMode=true) → 正常渲染
  */
 function patchMaxModeToggle(code, log) {
-  const BODY_ANCHOR = '"MAX Mode"';
-  const anchorIdx = code.indexOf(BODY_ANCHOR);
-  if (anchorIdx === -1) {
-    log?.('  [max-mode-toggle] anchor "MAX Mode" not found — skipping');
-    return code;
-  }
+  const NEEDLE = 'setMaxMode';
+  let scanFrom = 0;
 
-  // 向前找到包含 "MAX Mode" 和 setMaxMode 的函数
-  const funcStarts = findFunctionStarts(code, Math.max(0, anchorIdx - 3000), 3000);
-  let targetFn = null;
-  for (const fStart of funcStarts) {
-    const bounds = extractFunction(code, fStart);
-    if (!bounds || bounds.end < anchorIdx) continue;
-    if (bounds.start > anchorIdx) break;
-    const body = code.slice(bounds.start, bounds.end);
-    if (body.includes(BODY_ANCHOR) && body.includes('setMaxMode')) {
-      targetFn = bounds;
-      break;
-    }
-  }
-  if (!targetFn) {
-    log?.('  [max-mode-toggle] MaxModeToggle function not found — skipping');
-    return code;
-  }
+  while (true) {
+    const anchorIdx = code.indexOf(NEEDLE, scanFrom);
+    if (anchorIdx === -1) break;
+    scanFrom = anchorIdx + NEEDLE.length;
 
-  // AST 验证: 确认是 FunctionDeclaration, 参数为 0 个, 体内包含 PY() 调用
-  const fnSource = code.slice(targetFn.start, targetFn.end);
-  let ast;
-  try { ast = acorn.parse(fnSource, { ecmaVersion: 2022, sourceType: 'script' }); } catch (e) {
-    log?.(`  [max-mode-toggle] AST parse failed: ${e.message} — skipping`);
-    return code;
-  }
-  const fnDecl = ast.body[0];
-  if (!fnDecl || fnDecl.type !== 'FunctionDeclaration' || !fnDecl.id?.name) {
-    log?.('  [max-mode-toggle] unexpected AST shape — skipping');
-    return code;
-  }
-  // 从 AST 提取 context hook 调用名 — 查找 { setMaxMode: ... } = <callee>()
-  // callee 是混淆变量名 (如 PY), 每版本不同, 必须动态提取
-  let contextHookName = null;
-  function walkForContextHook(node) {
-    if (!node || typeof node !== 'object') return;
-    if (node.type === 'VariableDeclarator' && node.id?.type === 'ObjectPattern' && node.init?.type === 'CallExpression') {
-      const hasSetMaxMode = node.id.properties?.some(p => p.key?.name === 'setMaxMode');
-      if (hasSetMaxMode && node.init.callee?.type === 'Identifier') {
-        contextHookName = node.init.callee.name;
+    const funcStarts = findFunctionStarts(code, Math.max(0, anchorIdx - 4000), 4000);
+    for (let i = funcStarts.length - 1; i >= 0; i--) {
+      const bounds = extractFunction(code, funcStarts[i]);
+      if (!bounds || anchorIdx < bounds.start || anchorIdx >= bounds.end) continue;
+      const body = code.slice(bounds.start, bounds.end);
+      if (!body.includes('maxModeToggleDisabled')) continue;
+
+      let ast;
+      try {
+        ast = acorn.parse(body, { ecmaVersion: 2022, sourceType: 'script' });
       }
+      catch {
+        continue;
+      }
+      const fnDecl = ast.body[0];
+      if (!fnDecl || fnDecl.type !== 'FunctionDeclaration' || !fnDecl.id?.name || fnDecl.params.length !== 0) continue;
+
+      let contextHookName = null;
+      function walkForContextHook(node) {
+        if (!node || typeof node !== 'object' || contextHookName) return;
+        if (node.type === 'VariableDeclarator' && node.id?.type === 'ObjectPattern' && node.init?.type === 'CallExpression') {
+          const hasSetMaxMode = node.id.properties?.some(p => p.key?.name === 'setMaxMode');
+          if (hasSetMaxMode && node.init.callee?.type === 'Identifier') contextHookName = node.init.callee.name;
+        }
+        for (const key of Object.keys(node)) {
+          if (contextHookName) return;
+          const child = node[key];
+          if (Array.isArray(child)) child.forEach(c => { if (c && c.type) walkForContextHook(c); });
+          else if (child && child.type) walkForContextHook(child);
+        }
+      }
+      walkForContextHook(fnDecl);
+      if (!contextHookName) continue;
+
+      const bodyStart = bounds.start + fnDecl.body.start + 1;
+      const guard = `const{models:_ms}=${contextHookName}();if(!_ms.some(_m=>_m.name!=="default"&&_m.supportsMaxMode))return null;`;
+      const result = code.slice(0, bodyStart) + guard + code.slice(bodyStart);
+      log?.(`  [max-mode-toggle] injected guard into ${fnDecl.id.name}() via ${contextHookName}(): return null when no model supports Max Mode`);
+      return result;
     }
-    for (const key of Object.keys(node)) {
-      if (contextHookName) return;
-      const child = node[key];
-      if (Array.isArray(child)) child.forEach(c => { if (c && c.type) walkForContextHook(c); });
-      else if (child && child.type) walkForContextHook(child);
-    }
-  }
-  walkForContextHook(fnDecl);
-  if (!contextHookName) {
-    log?.('  [max-mode-toggle] context hook (setMaxMode destructor) not found via AST — skipping');
-    return code;
   }
 
-  // 找到函数体 '{' 的位置, 在其后注入 guard
-  const bodyStart = targetFn.start + fnDecl.body.start + 1; // +1 跳过 '{'
-  const guard = `const{models:_ms}=${contextHookName}();if(!_ms.some(_m=>_m.name!=="default"&&_m.supportsMaxMode))return null;`;
-  const result = code.slice(0, bodyStart) + guard + code.slice(bodyStart);
-  log?.(`  [max-mode-toggle] injected guard into ${fnDecl.id.name}() via ${contextHookName}(): return null when no model supports Max Mode`);
-  return result;
+  log?.('  [max-mode-toggle] MaxModeToggle function not found — skipping');
+  return code;
 }
 
 const EXTENSION_ID = 'hcwhan.cursor-plus';
 
 /**
  * KaTeX 的 \sqrt / stretchy delimiter / cancel 会生成 inline SVG。
- * Cursor 的 allowMath sanitizer schema 只放行 MathML 时,根号 SVG 会被过滤。
+ * Cursor 的 allowMath sanitizer 只放行 MathML 时,根号 SVG 会被过滤。
  *
- * 跨版本策略:
- * - 不依赖混淆变量名 (u7b/GVT 等每版变化)。
- * - 从包含 msqrt/mroot 的 math tag array 反向定位 AssignmentExpression。
- * - 用 AST 精确校验 tag array 和紧邻的属性 schema ObjectExpression 结构。
- * - 只追加 KaTeX 必需的 svg/path/line 标签和最小属性集,不放行 href/on* / style / foreignObject。
+ * 3.31.15 使用 DOMPurify 的数学白名单:
+ *   - MathML 标签数组: 包含 msqrt/mroot 的 GQ([...]) (GQ 是 Object.freeze)
+ *   - MathML 属性数组: 包含 linethickness/stretchy 的 GQ([...])
  *
- * 注意: installer production build 会经过 js-confuser。这里刻意写成单函数 + 命令式循环,
- * 避免复杂 helper/callback 在混淆后触发错误重命名。
+ * 补丁直接向这两个数组追加 svg/path/line 和最小 SVG 属性集,
+ * 不放行 href/on* / style / foreignObject。
  */
 function patchKatexMathSvgSanitizer(code, log) {
-  const requiredTags = ['math', 'semantics', 'mrow', 'mi', 'mo', 'mn', 'mtext', 'mfrac', 'msqrt', 'mroot', 'annotation'];
+  const requiredMathTags = ['math', 'mfrac', 'msqrt', 'mroot'];
+  const requiredMathAttrs = ['linethickness', 'stretchy', 'mathvariant'];
   const svgTags = ['svg', 'path', 'line'];
-  const svgAttrs = ['xmlns', 'width', 'height', 'viewBox', 'viewbox', 'preserveAspectRatio', 'preserveaspectratio'];
-  const lineAttrs = ['x1', 'y1', 'x2', 'y2', 'stroke-width', 'strokeWidth'];
+  const svgAttrs = ['viewBox', 'viewbox', 'preserveAspectRatio', 'preserveaspectratio', 'd', 'x1', 'y1', 'x2', 'y2', 'stroke-width', 'strokeWidth'];
 
-  function literalString(node) {
-    return node && node.type === 'Literal' && typeof node.value === 'string' ? node.value : undefined;
-  }
-  function propertyName(prop) {
-    if (!prop || prop.type !== 'Property' || prop.computed) return undefined;
-    if (prop.key.type === 'Identifier') return prop.key.name;
-    return literalString(prop.key);
-  }
-  function arrayStrings(node) {
-    if (!node || node.type !== 'ArrayExpression') return undefined;
-    const values = [];
-    for (let i = 0; i < node.elements.length; i++) {
-      const value = literalString(node.elements[i]);
-      if (value === undefined) return undefined;
-      values.push(value);
-    }
-    return values;
-  }
-  function firstExpr(expr) {
-    return expr && expr.type === 'SequenceExpression' ? expr.expressions[0] : expr;
-  }
-  function containsAll(values, required) {
-    for (let i = 0; i < required.length; i++) {
-      if (!values.includes(required[i])) return false;
-    }
-    return true;
-  }
-  function tagAssignmentValues(expr) {
-    const candidate = firstExpr(expr);
-    if (!candidate || candidate.type !== 'AssignmentExpression' || candidate.operator !== '=') return undefined;
-    if (!candidate.left || candidate.left.type !== 'Identifier') return undefined;
-    const values = arrayStrings(candidate.right);
-    if (!values || !containsAll(values, requiredTags)) return undefined;
-    return { assignment: candidate, values };
-  }
-  function attributeSchemaInfo(node) {
-    if (!node || node.type !== 'ObjectExpression') return undefined;
-    const props = Object.create(null);
-    for (let i = 0; i < node.properties.length; i++) {
-      const prop = node.properties[i];
-      const key = propertyName(prop);
-      if (key) props[key] = prop.value;
-    }
-    const requiredKeys = ['math', 'semantics', 'annotation', 'mfrac', 'msqrt', 'mroot', 'mtd'];
-    for (let i = 0; i < requiredKeys.length; i++) {
-      if (!props[requiredKeys[i]]) return undefined;
-    }
-    const mathAttrs = arrayStrings(props.math) || [];
-    const mtdAttrs = arrayStrings(props.mtd) || [];
-    const mfracAttrs = arrayStrings(props.mfrac) || [];
-    if (!mathAttrs.includes('xmlns') || !mathAttrs.includes('display')) return undefined;
-    if (!mtdAttrs.includes('columnalign')) return undefined;
-    if (!mfracAttrs.includes('linethickness')) return undefined;
-    return { node, props };
-  }
-  function svgPropertySource(key) {
-    if (key === 'svg') return `svg:${JSON.stringify(svgAttrs)}`;
-    if (key === 'path') return 'path:["d"]';
-    if (key === 'line') return `line:${JSON.stringify(lineAttrs)}`;
-    throw new Error(`unknown KaTeX SVG sanitizer property: ${key}`);
-  }
-  function assignmentStartBeforeArray(arrayStart) {
-    let i = arrayStart - 1;
-    while (i >= 0 && /\s/.test(code[i])) i--;
-    if (code[i] !== '=') return -1;
-    i--;
-    while (i >= 0 && /\s/.test(code[i])) i--;
-    const end = i + 1;
-    while (i >= 0 && /[a-zA-Z0-9_$]/.test(code[i])) i--;
-    const start = i + 1;
-    return start === end ? -1 : start;
-  }
-
-  const edits = [];
-  const seenTagStarts = [];
-  const seenAttrStarts = [];
-  let candidateCount = 0;
-  let scanFrom = 0;
-
-  while (true) {
-    const msqrtIdx = code.indexOf('"msqrt"', scanFrom);
-    if (msqrtIdx === -1) break;
-    scanFrom = msqrtIdx + 7;
-    candidateCount++;
-
-    const arrayStart = code.lastIndexOf('[', msqrtIdx);
-    if (arrayStart === -1) continue;
-    const exprStart = assignmentStartBeforeArray(arrayStart);
-    if (exprStart === -1 || seenTagStarts.includes(exprStart)) continue;
-
-    let parsed;
+  function arrayLiteralAt(source, bracketIndex) {
     try {
-      parsed = acorn.parseExpressionAt(code, exprStart, { ecmaVersion: 2022, sourceType: 'script' });
-    } catch {
-      continue;
-    }
-
-    const tagInfo = tagAssignmentValues(parsed);
-    if (!tagInfo) continue;
-    seenTagStarts.push(exprStart);
-
-    const missingTags = [];
-    for (let i = 0; i < svgTags.length; i++) {
-      if (!tagInfo.values.includes(svgTags[i])) missingTags.push(svgTags[i]);
-    }
-    if (missingTags.length > 0) {
-      const parts = [];
-      for (let i = 0; i < missingTags.length; i++) parts.push(JSON.stringify(missingTags[i]));
-      edits.push({
-        start: tagInfo.assignment.right.end - 1,
-        end: tagInfo.assignment.right.end - 1,
-        text: `${tagInfo.values.length > 0 ? ',' : ''}${parts.join(',')}`,
-      });
-    }
-
-    const expressions = parsed.type === 'SequenceExpression' ? parsed.expressions : [parsed];
-    for (let i = 0; i < expressions.length; i++) {
-      const expr = expressions[i];
-      if (!expr || expr.type !== 'AssignmentExpression' || expr.operator !== '=') continue;
-      if (!expr.left || expr.left.type !== 'Identifier') continue;
-      const attrInfo = attributeSchemaInfo(expr.right);
-      if (!attrInfo || seenAttrStarts.includes(expr.right.start)) continue;
-      seenAttrStarts.push(expr.right.start);
-
-      const existingKeys = [];
-      for (let j = 0; j < expr.right.properties.length; j++) {
-        const key = propertyName(expr.right.properties[j]);
-        if (key) existingKeys.push(key);
+      const node = acorn.parseExpressionAt(source, bracketIndex, { ecmaVersion: 2022, sourceType: 'script' });
+      if (node.type !== 'ArrayExpression') return null;
+      const values = [];
+      for (const element of node.elements) {
+        if (!element || element.type !== 'Literal' || typeof element.value !== 'string') return null;
+        values.push(element.value);
       }
-      const missingProps = [];
-      for (let j = 0; j < svgTags.length; j++) {
-        if (!existingKeys.includes(svgTags[j])) missingProps.push(svgTags[j]);
-      }
-      if (missingProps.length > 0) {
-        const propSources = [];
-        for (let j = 0; j < missingProps.length; j++) propSources.push(svgPropertySource(missingProps[j]));
-        edits.push({
-          start: expr.right.end - 1,
-          end: expr.right.end - 1,
-          text: `${expr.right.properties.length > 0 ? ',' : ''}${propSources.join(',')}`,
-        });
-      }
-      break;
+      return { node, values };
+    }
+    catch {
+      return null;
     }
   }
 
-  if (seenTagStarts.length === 0) {
-    log?.(`  [katex-svg] WARNING: no AST-validated KaTeX math tag allowlist found (${candidateCount} candidate(s))`);
+  function findArray(source, needle, required) {
+    let index = -1;
+    while ((index = source.indexOf(needle, index + 1)) !== -1) {
+      const arrayStart = source.lastIndexOf('[', index);
+      if (arrayStart === -1) continue;
+      const array = arrayLiteralAt(source, arrayStart);
+      if (!array) continue;
+      let matches = true;
+      for (const value of required) {
+        if (!array.values.includes(value)) { matches = false; break; }
+      }
+      if (matches) return array;
+    }
+    return null;
+  }
+
+  function appendEdit(array, literals) {
+    const missing = [];
+    for (const literal of literals) {
+      if (!array.values.includes(literal)) missing.push(literal);
+    }
+    if (missing.length === 0) return null;
+    return {
+      start: array.node.end - 1,
+      text: `${array.node.elements.length > 0 ? ',' : ''}${missing.map(value => JSON.stringify(value)).join(',')}`,
+      missing,
+    };
+  }
+
+  const tagArray = findArray(code, '"msqrt"', requiredMathTags);
+  const attrArray = findArray(code, '"linethickness"', requiredMathAttrs);
+  if (!tagArray || !attrArray) {
+    log?.('  [katex-svg] WARNING: DOMPurify math allowlist not found — skipping');
     return code;
   }
-  if (seenAttrStarts.length === 0) {
-    log?.(`  [katex-svg] WARNING: no AST-validated KaTeX math attribute schema found (${seenTagStarts.length} tag allowlist(s))`);
-    return code;
-  }
+
+  const edits = [appendEdit(tagArray, svgTags), appendEdit(attrArray, svgAttrs)].filter(Boolean);
   if (edits.length === 0) {
-    log?.(`  [katex-svg] already patched (${seenTagStarts.length} math sanitizer schema(s))`);
+    log?.('  [katex-svg] already patched');
     return code;
   }
 
   edits.sort((a, b) => b.start - a.start);
   let result = code;
-  for (let i = 0; i < edits.length; i++) {
-    const edit = edits[i];
-    result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
+  const applied = [];
+  for (const edit of edits) {
+    result = result.slice(0, edit.start) + edit.text + result.slice(edit.start);
+    applied.push(...edit.missing);
   }
-  log?.(`  [katex-svg] patched ${seenTagStarts.length} KaTeX math sanitizer schema(s), ${edits.length} insertion(s)`);
+  log?.(`  [katex-svg] appended math SVG allowlist entries: ${applied.join(', ')}`);
   return result;
 }
 
 function patchGlassExtensionAllowlist(code, log) {
-  // Agent Window 扩展白名单由 Jes (hD) 和 Ges (fD) 两个数组控制。
-  // 6 处引用: 定义、Vn1 函数返回、2 个 .filter() 、1 个 .includes() 、组合数组。
-  // 最可靠的方式: 直接修改数组定义,所有引用点自动生效。
-  //
-  // 定位策略: Jes 数组末尾紧跟 "],Ges=["，用这个跨数组边界的唯一指纹定位。
-  // Ges 数组末尾紧跟 "],t$h=[" 或类似模式。
+  // Agent Window 的白名单数组: sUr (本地) 以 vscode.github-authentication 结尾,
+  // oUr (远端) 以 anysphere.cursor-polyfills-remote 结尾.
   const entry = `,"${EXTENSION_ID}"`;
   let result = code;
   let patched = 0;
 
-  // Jes = [...baseList, ..., "vscode.github-authentication"]  ← 追加到此处
-  const jesEnd = '"vscode.github-authentication"]';
-  if (result.includes(jesEnd)) {
-    result = result.replace(jesEnd, `"vscode.github-authentication"${entry}]`);
+  const localEnd = '"vscode.github-authentication"]';
+  if (result.includes(localEnd)) {
+    result = result.replace(localEnd, `"vscode.github-authentication"${entry}]`);
     patched++;
   }
 
-  // Ges = [...baseList, ..., "anysphere.remote-wsl"]  ← 追加到此处
-  const gesEnd = '"anysphere.remote-wsl"]';
-  if (result.includes(gesEnd)) {
-    result = result.replace(gesEnd, `"anysphere.remote-wsl"${entry}]`);
+  const remoteEnd = '"anysphere.cursor-polyfills-remote"]';
+  if (result.includes(remoteEnd)) {
+    result = result.replace(remoteEnd, `"anysphere.cursor-polyfills-remote"${entry}]`);
     patched++;
   }
 
