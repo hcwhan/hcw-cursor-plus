@@ -2,7 +2,7 @@
   "publisher": "hcwhan",
   "name": "cursor-plus",
   "displayName": "cursor-plus",
-  "version": "0.0.20",
+  "version": "0.0.21",
   "description": "cursor-plus BYOK Extension — Bring Your Own Key for Cursor IDE",
   "icon": "resources/icon.png",
   "main": "./dist/extension.js",
