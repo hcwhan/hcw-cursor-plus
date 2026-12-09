@@ -57,6 +57,8 @@ jobs:
       - name: Install installer dependencies
         if: steps.check.outputs.should_publish == 'true'
         working-directory: installer
+        env:
+          npm_config_allow_remote: all
         run: npm ci
 
       - name: Build vsix and installer
