@@ -1,21 +1,21 @@
-# @cometix/ccursor
+# @hcwhan/ccursor
 
 Cursor++ BYOK Installer — Bring Your Own Key for Cursor IDE.
 
 ## Install
 
 ```bash
-npx @cometix/ccursor install
+npx @hcwhan/ccursor install
 ```
 
 ## Uninstall
 
 ```bash
-npx @cometix/ccursor uninstall
+npx @hcwhan/ccursor uninstall
 ```
 
 ## Status
 
 ```bash
-npx @cometix/ccursor status
+npx @hcwhan/ccursor status
 ```

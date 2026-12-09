@@ -1,0 +1,83 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org/
+          cache: pnpm
+          cache-dependency-path: Cursor++/pnpm-lock.yaml
+
+      - name: Check version
+        id: check
+        working-directory: installer
+        run: |
+          LOCAL=$(node -p "require('./package.json').version")
+          REMOTE=$(npm view @hcwhan/ccursor version 2>/dev/null || echo "0.0.0")
+          echo "local=$LOCAL remote=$REMOTE"
+          if [ "$LOCAL" = "$REMOTE" ]; then
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Ensure npm >= 11.5.1 for Trusted Publishers
+        if: steps.check.outputs.should_publish == 'true'
+        run: npm install -g npm@latest
+
+      - name: Install Cursor++ dependencies
+        if: steps.check.outputs.should_publish == 'true'
+        working-directory: Cursor++
+        run: pnpm install --frozen-lockfile
+
+      - name: Install installer dependencies
+        if: steps.check.outputs.should_publish == 'true'
+        working-directory: installer
+        run: npm ci
+
+      - name: Build vsix and installer
+        if: steps.check.outputs.should_publish == 'true'
+        working-directory: installer
+        run: |
+          npm run build:vsix
+          npm run build
+
+      - name: Verify publish artifacts
+        if: steps.check.outputs.should_publish == 'true'
+        working-directory: installer
+        run: |
+          test -f dist/cli.cjs || { echo "dist/cli.cjs missing"; exit 1; }
+          ls vsix/*.vsix >/dev/null 2>&1 || { echo "vsix missing"; exit 1; }
+          npm pack --dry-run --json 2>/dev/null > /tmp/pack.json
+          node -e "const raw=require('/tmp/pack.json');const p=Array.isArray(raw)?raw[0]:(raw.files?raw:Object.values(raw).find(v=>v?.files));const ok=p?.files?.some(f=>f.path.startsWith('dist/'))&&p?.files?.some(f=>f.path.startsWith('vsix/'));if(!ok){console.error('missing dist/ or vsix/');process.exit(1)}console.log('files:',p.files.length,'size:',p.size)"
+
+      - name: Publish to npm
+        if: steps.check.outputs.should_publish == 'true'
+        working-directory: installer
+        run: npm publish --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
