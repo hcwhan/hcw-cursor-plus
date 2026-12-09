@@ -25,7 +25,8 @@ export function isInjectPatched(code) {
 // hook payload 修订号: payload 行为变化时递增, 让已安装的旧 hook 被识别为「过期」(isInjectPatched 只看标记)
 //   rev2: glass 窗口 renderer 层 ConnectRPC 路由 (rpc-routes 事件 + 本地 Connect unary / server-streaming)
 //   rev3: 远端窗口 agent host 拓扑守卫 (__byokAgentHostTopology, PR #33; 见 agent-host-topology.js)
-export const HOOK_PAYLOAD_REV = '__byokHookRev3';
+//   rev4: glass 扩展白名单注入 hcwhan.cursor-plus (与扩展 publisher 保持一致)
+export const HOOK_PAYLOAD_REV = '__byokHookRev4';
 export function isInjectCurrent(code) {
   return isInjectPatched(code) && code.slice(0, 200000).includes(HOOK_PAYLOAD_REV)
     && (!hasAgentHostTopology(code) || isAgentHostTopologyGuarded(code));
@@ -415,7 +416,7 @@ function patchMaxModeToggle(code, log) {
   return result;
 }
 
-const EXTENSION_ID = 'cometix-space.cursor2plus';
+const EXTENSION_ID = 'hcwhan.cursor-plus';
 
 /**
  * KaTeX 的 \sqrt / stretchy delimiter / cancel 会生成 inline SVG。
@@ -646,7 +647,7 @@ function patchSingleWorkbench(filePath, label, paths, log) {
     return;
   }
   if (isInjectPatched(code)) {
-    throw new Error(`${label}: renderer hook is outdated (missing ${HOOK_PAYLOAD_REV}) — run "ccursor update"`);
+    throw new Error(`${label}: renderer hook is outdated (missing ${HOOK_PAYLOAD_REV}) — run "cursor-plus update"`);
   }
   if (code.includes(HOOK_MARKER) || code.includes(HOOK_SOURCE_MARKER)) {
     throw new Error(`${label}: partial renderer hook detected (payload/call-site mismatch)`);

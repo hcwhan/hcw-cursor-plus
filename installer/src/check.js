@@ -1,5 +1,5 @@
 /**
- * ccursor check — dry-run verify all AST patch targets are matchable
+ * cursor-plus check — dry-run verify all AST patch targets are matchable
  */
 import { existsSync, readFileSync } from 'fs';
 import { findCursorPathsDetailed, formatDiagnostic } from './detect.js';
@@ -58,7 +58,7 @@ export async function check() {
       continue;
     }
     if (isInjectPatched(wb)) {
-      console.log(fail(`Renderer hook (${label}) is outdated (installed by an older ccursor) — run "ccursor update"`));
+      console.log(fail(`Renderer hook (${label}) is outdated (installed by an older cursor-plus) — run "cursor-plus update"`));
       allOk = false;
       continue;
     }

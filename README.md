@@ -3,24 +3,24 @@
 </p>
 
 <p align="center">
-  <img src="ccursor.png" width="120" alt="Cursor++" />
+  <img src="cursor-plus.png" width="120" alt="cursor-plus" />
 </p>
 
-<h1 align="center">Cursor++</h1>
+<h1 align="center">cursor-plus</h1>
 
 <p align="center">
   <strong>Bring Your Own Key for Cursor IDE</strong>
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@cometix/ccursor"><img src="https://img.shields.io/npm/v/@cometix/ccursor" alt="npm" /></a>
+  <a href="https://www.npmjs.com/package/@hcwhan/cursor-plus"><img src="https://img.shields.io/npm/v/@hcwhan/cursor-plus" alt="npm" /></a>
 </p>
 
 ---
 
-## What is Cursor++?
+## What is cursor-plus?
 
-Cursor++ lets you use **your own LLM API keys** (Anthropic, OpenAI, Google Gemini, or any OpenAI-compatible provider) with [Cursor IDE](https://cursor.com), bypassing the official subscription. It runs a local BYOK server inside Cursor's extension host, intercepts ConnectRPC/REST traffic, and routes LLM requests to your configured providers.
+cursor-plus lets you use **your own LLM API keys** (Anthropic, OpenAI, Google Gemini, or any OpenAI-compatible provider) with [Cursor IDE](https://cursor.com), bypassing the official subscription. It runs a local BYOK server inside Cursor's extension host, intercepts ConnectRPC/REST traffic, and routes LLM requests to your configured providers.
 
 ---
 
@@ -28,15 +28,15 @@ Cursor++ lets you use **your own LLM API keys** (Anthropic, OpenAI, Google Gemin
 
 ```bash
 # Install
-npx @cometix/ccursor install
+npx @hcwhan/cursor-plus install
 
-# Restart Cursor, then open the Cursor++ sidebar panel to configure providers
+# Restart Cursor, then open the cursor-plus sidebar panel to configure providers
 
 # Uninstall
-npx @cometix/ccursor uninstall
+npx @hcwhan/cursor-plus uninstall
 
 # Check installation status
-npx @cometix/ccursor status
+npx @hcwhan/cursor-plus status
 ```
 
 ---
@@ -51,7 +51,6 @@ npx @cometix/ccursor status
 - **Per-Window Logging** — Each window gets its own log stream, colored output in LogOutputChannel
 - **Hot-Reload** — Config changes take effect without restarting Cursor
 - **22 Agent Tools** — Shell, Read, Grep, Glob, StrReplace, Write, Task, MCP, etc.
-- **Hub Integration** — Device authorization via LinuxDO Connect
 
 ---
 
@@ -66,11 +65,11 @@ Cursor IDE
   ├─ always-local-patch (extension host)
   │   └─ rewrite http/https.request + hot-reload from routes.json
   │
-  └─ Cursor++ Extension (BYOK Server @ 127.0.0.1:9960)
+  └─ cursor-plus Extension (BYOK Server @ 127.0.0.1:9960)
       ├─ Fastify + ConnectRPC (27 services)
       ├─ LLM: Anthropic / OpenAI / Gemini SDK
       ├─ Agent: multi-round tool-calling orchestrator
-      └─ Config: ~/.ccursor/providers.json + routes.json
+      └─ Config: ~/.cursor-plus/providers.json + routes.json
 ```
 
 All patches create backup files and are fully reversible via `uninstall`.
@@ -79,7 +78,7 @@ All patches create backup files and are fully reversible via `uninstall`.
 
 ## Configuration
 
-Config files are stored in `~/.ccursor/`:
+Config files are stored in `~/.cursor-plus/`:
 
 | File | Purpose |
 |---|---|
@@ -133,7 +132,7 @@ Requires **Cursor IDE** + **Node.js >= 18**.
 | Issue | Solution |
 |---|---|
 | Cannot sign in after install | Toggle BYOK OFF in sidebar panel, then sign in normally |
-| Model not found | Add the model in the sidebar panel or edit `~/.ccursor/providers.json` |
+| Model not found | Add the model in the sidebar panel or edit `~/.cursor-plus/providers.json` |
 | LLM 401/403/404 | Check API key and base URL in providers.json |
 
 ---
@@ -142,11 +141,11 @@ Requires **Cursor IDE** + **Node.js >= 18**.
 
 This repository is for **issue tracking and documentation only** — source code is not published.
 
-- [Submit an Issue](https://github.com/CometixSpace/CCursor/issues)
+- [Submit an Issue](https://github.com/hcwhan/hcw-cursor-plus/issues)
 - [LinuxDO Discussion](https://linux.do/t/topic/1926833)
 
 ---
 
 <p align="center">
-  <a href="https://ccursor.cometix.dev">Hub</a> · <a href="https://www.npmjs.com/package/@cometix/ccursor">npm</a>
+  <a href="https://www.npmjs.com/package/@hcwhan/cursor-plus">npm</a>
 </p>

@@ -1,5 +1,5 @@
 /**
- * ccursor uninstall — full rollback
+ * cursor-plus uninstall — full rollback
  *
  * Reverse order (opposite of install):
  *   1. Restore katex group (product.json → workbench.html)
@@ -7,10 +7,10 @@
  *   3. Restore agent-host group (product.json → fingerprint-matched chunks → main.js)
  *   4. Restore always-local group (product.json → extensionHostProcess.js → always-local.js)
  *   5. Restore inject group (product.json → workbench.js)
- *   6. Remove extensions/cursor2plus/
+ *   6. Remove extensions/cursor-plus/
  *
  * local-mode 是游离于主 installer 之外的特殊工具，
- * 只通过 `ccursor local-mode` / `ccursor local-mode-off` 管理。
+ * 只通过 `cursor-plus local-mode` / `cursor-plus local-mode-off` 管理。
  */
 import { join } from 'path';
 import { findCursorPathsDetailed, formatDiagnostic } from './detect.js';
@@ -24,7 +24,7 @@ const warn = msg => console.log(`\x1b[33m[!]\x1b[0m ${msg}`);
 const fail = msg => console.log(`\x1b[31m[X]\x1b[0m ${msg}`);
 
 export async function uninstall() {
-  info('Cursor++ BYOK Uninstaller');
+  info('cursor-plus BYOK Uninstaller');
   console.log('');
 
   const { paths, diagnostic } = findCursorPathsDetailed();

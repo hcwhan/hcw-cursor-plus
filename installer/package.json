@@ -1,10 +1,10 @@
 {
-  "name": "@hcwhan/ccursor",
+  "name": "@hcwhan/cursor-plus",
   "version": "0.0.18",
-  "description": "Cursor++ BYOK Installer — Bring Your Own Key for Cursor IDE",
+  "description": "cursor-plus BYOK Installer — Bring Your Own Key for Cursor IDE",
   "type": "module",
   "bin": {
-    "ccursor": "dist/cli.cjs"
+    "cursor-plus": "dist/cli.cjs"
   },
   "scripts": {
     "build": "node esbuild.js",
@@ -21,11 +21,11 @@
     "llm",
     "ai"
   ],
-  "author": "CometixSpace",
+  "author": "hcwhan",
   "license": "AGPL-3.0-or-later",
   "repository": {
     "type": "git",
-    "url": "https://github.com/hcwhan/hcw-ccursor"
+    "url": "https://github.com/hcwhan/hcw-cursor-plus"
   },
   "private": false,
   "publishConfig": {

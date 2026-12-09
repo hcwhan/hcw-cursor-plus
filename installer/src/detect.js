@@ -19,7 +19,7 @@
  *   %ProgramFiles(x86)%\Cursor\resources\app
  *
  * 环境变量覆盖:
- *   CCURSOR_CURSOR_ROOT=/path/to/cursor/app   —— 绝对路径指向 resources/app 目录
+ *   CURSOR_PLUS_CURSOR_ROOT=/path/to/cursor/app   —— 绝对路径指向 resources/app 目录
  *   优先级最高,绕过所有自动检测
  */
 import { existsSync, readFileSync } from 'fs';
@@ -104,7 +104,7 @@ function buildPaths(appRoot) {
     extensionHostJs: getExtensionHostPath(appRoot),
     productJson: join(appRoot, 'product.json'),
     extensionsDir: join(appRoot, 'extensions'),
-    cursor2plusDir: join(appRoot, 'extensions', 'cursor2plus'),
+    cursorPlusDir: join(appRoot, 'extensions', 'cursor-plus'),
   };
 }
 
@@ -115,11 +115,11 @@ export function findCursorPathsDetailed() {
   const diagnostic = { platform: platform(), tried: [] };
 
   // 1. Env override has priority
-  const envRoot = process.env.CCURSOR_CURSOR_ROOT;
+  const envRoot = process.env.CURSOR_PLUS_CURSOR_ROOT;
   if (envRoot) {
     diagnostic.tried.push({ path: envRoot, status: 'env-override' });
     if (!existsSync(join(envRoot, 'product.json'))) {
-      diagnostic.hint = `CCURSOR_CURSOR_ROOT has no product.json: ${envRoot}`;
+      diagnostic.hint = `CURSOR_PLUS_CURSOR_ROOT has no product.json: ${envRoot}`;
       return { paths: null, diagnostic };
     }
     const paths = buildPaths(envRoot);
@@ -158,7 +158,7 @@ export function findCursorPathsDetailed() {
   else {
     diagnostic.hint
       = 'Cursor not found in any default location.\n'
-      + 'If installed in a custom path, set CCURSOR_CURSOR_ROOT to point at the resources/app directory and retry.';
+      + 'If installed in a custom path, set CURSOR_PLUS_CURSOR_ROOT to point at the resources/app directory and retry.';
   }
 
   return { paths: null, diagnostic };

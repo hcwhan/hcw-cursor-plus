@@ -30,14 +30,14 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org/
           cache: pnpm
-          cache-dependency-path: Cursor++/pnpm-lock.yaml
+          cache-dependency-path: extension/pnpm-lock.yaml
 
       - name: Check version
         id: check
         working-directory: installer
         run: |
           LOCAL=$(node -p "require('./package.json').version")
-          REMOTE=$(npm view @hcwhan/ccursor version 2>/dev/null || echo "0.0.0")
+          REMOTE=$(npm view @hcwhan/cursor-plus version 2>/dev/null || echo "0.0.0")
           echo "local=$LOCAL remote=$REMOTE"
           if [ "$LOCAL" = "$REMOTE" ]; then
             echo "should_publish=false" >> "$GITHUB_OUTPUT"
@@ -49,9 +49,9 @@ jobs:
         if: steps.check.outputs.should_publish == 'true'
         run: npm install -g npm@latest
 
-      - name: Install Cursor++ dependencies
+      - name: Install extension dependencies
         if: steps.check.outputs.should_publish == 'true'
-        working-directory: Cursor++
+        working-directory: extension
         run: pnpm install --frozen-lockfile
 
       - name: Install installer dependencies

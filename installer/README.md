@@ -1,21 +1,21 @@
-# @hcwhan/ccursor
+# @hcwhan/cursor-plus
 
-Cursor++ BYOK Installer — Bring Your Own Key for Cursor IDE.
+cursor-plus BYOK Installer — Bring Your Own Key for Cursor IDE.
 
 ## Install
 
 ```bash
-npx @hcwhan/ccursor install
+npx @hcwhan/cursor-plus install
 ```
 
 ## Uninstall
 
 ```bash
-npx @hcwhan/ccursor uninstall
+npx @hcwhan/cursor-plus uninstall
 ```
 
 ## Status
 
 ```bash
-npx @hcwhan/ccursor status
+npx @hcwhan/cursor-plus status
 ```

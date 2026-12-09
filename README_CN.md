@@ -3,10 +3,10 @@
 </p>
 
 <p align="center">
-  <img src="ccursor.png" width="120" alt="Cursor++" />
+  <img src="cursor-plus.png" width="120" alt="cursor-plus" />
 </p>
 
-<h1 align="center">Cursor++</h1>
+<h1 align="center">cursor-plus</h1>
 
 <p align="center">
   <strong>Bring Your Own Key for Cursor IDE</strong><br/>
@@ -14,17 +14,17 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@cometix/ccursor"><img src="https://img.shields.io/npm/v/@cometix/ccursor" alt="npm" /></a>
+  <a href="https://www.npmjs.com/package/@hcwhan/cursor-plus"><img src="https://img.shields.io/npm/v/@hcwhan/cursor-plus" alt="npm" /></a>
   <a href="https://linux.do/t/topic/1926833"><img src="https://img.shields.io/badge/LinuxDO-Discussion-blue" alt="LinuxDO" /></a>
 </p>
 
 ---
 
-## What is Cursor++? / Cursor++ 是什么?
+## What is cursor-plus? / cursor-plus 是什么?
 
-Cursor++ lets you use **your own LLM API keys** (Anthropic, OpenAI, Google Gemini, or any OpenAI-compatible provider) with [Cursor IDE](https://cursor.com), bypassing the official subscription. It runs a local BYOK server inside Cursor's extension host, intercepts ConnectRPC/REST traffic, and routes LLM requests to your configured providers.
+cursor-plus lets you use **your own LLM API keys** (Anthropic, OpenAI, Google Gemini, or any OpenAI-compatible provider) with [Cursor IDE](https://cursor.com), bypassing the official subscription. It runs a local BYOK server inside Cursor's extension host, intercepts ConnectRPC/REST traffic, and routes LLM requests to your configured providers.
 
-Cursor++ 让你使用**自己的 LLM API Key**（Anthropic / OpenAI / Google Gemini 或任何兼容服务商）驱动 [Cursor IDE](https://cursor.com)，无需官方订阅。它在 Cursor 扩展宿主内运行本地 BYOK 服务器，拦截 ConnectRPC/REST 通信并路由到你配置的服务商。
+cursor-plus 让你使用**自己的 LLM API Key**（Anthropic / OpenAI / Google Gemini 或任何兼容服务商）驱动 [Cursor IDE](https://cursor.com)，无需官方订阅。它在 Cursor 扩展宿主内运行本地 BYOK 服务器，拦截 ConnectRPC/REST 通信并路由到你配置的服务商。
 
 ---
 
@@ -32,16 +32,16 @@ Cursor++ 让你使用**自己的 LLM API Key**（Anthropic / OpenAI / Google Gem
 
 ```bash
 # Install / 安装
-npx @cometix/ccursor install
+npx @hcwhan/cursor-plus install
 
-# Restart Cursor, then open the Cursor++ sidebar panel to configure providers
-# 重启 Cursor，打开侧边栏 Cursor++ 面板配置服务商
+# Restart Cursor, then open the cursor-plus sidebar panel to configure providers
+# 重启 Cursor，打开侧边栏 cursor-plus 面板配置服务商
 
 # Uninstall / 卸载
-npx @cometix/ccursor uninstall
+npx @hcwhan/cursor-plus uninstall
 
 # Check installation status / 检查安装状态
-npx @cometix/ccursor status
+npx @hcwhan/cursor-plus status
 ```
 
 ---
@@ -72,9 +72,6 @@ npx @cometix/ccursor status
 - **22 Agent Tools** — Shell, Read, Grep, Glob, StrReplace, Write, Task, MCP, etc.  
   **22 个 Agent 工具** — Shell、Read、Grep、Glob、StrReplace、Write、Task、MCP 等
 
-- **Hub Integration** — Device authorization via LinuxDO Connect  
-  **Hub 集成** — 通过 LinuxDO Connect 设备授权
-
 ---
 
 ## How It Works / 工作原理
@@ -88,11 +85,11 @@ Cursor IDE
   ├─ always-local-patch (extension host)
   │   └─ rewrite http/https.request + hot-reload from routes.json
   │
-  └─ Cursor++ Extension (BYOK Server @ 127.0.0.1:9960)
+  └─ cursor-plus Extension (BYOK Server @ 127.0.0.1:9960)
       ├─ Fastify + ConnectRPC (27 services)
       ├─ LLM: Anthropic / OpenAI / Gemini SDK
       ├─ Agent: multi-round tool-calling orchestrator
-      └─ Config: ~/.ccursor/providers.json + routes.json
+      └─ Config: ~/.cursor-plus/providers.json + routes.json
 ```
 
 All patches create backup files and are fully reversible via `uninstall`.  
@@ -102,7 +99,7 @@ All patches create backup files and are fully reversible via `uninstall`.
 
 ## Configuration / 配置
 
-Config files in `~/.ccursor/`:
+Config files in `~/.cursor-plus/`:
 
 | File | Purpose / 用途 |
 |---|---|
@@ -167,11 +164,11 @@ This repository is for **issue tracking and documentation only** — source code
 
 本仓库仅用于**问题追踪和文档发布** — 源代码不公开。
 
-- [Submit an Issue](https://github.com/CometixSpace/CCursor/issues)
+- [Submit an Issue](https://github.com/hcwhan/hcw-cursor-plus/issues)
 - [LinuxDO Discussion](https://linux.do/t/topic/1926833)
 
 ---
 
 <p align="center">
-  <a href="https://linux.do/t/topic/1926833">LinuxDO</a> · <a href="https://ccursor.cometix.dev">Hub</a> · <a href="https://www.npmjs.com/package/@cometix/ccursor">npm</a>
+  <a href="https://linux.do/t/topic/1926833">LinuxDO</a> · <a href="https://www.npmjs.com/package/@hcwhan/cursor-plus">npm</a>
 </p>

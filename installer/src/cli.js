@@ -1,10 +1,10 @@
 /**
- * ccursor CLI — Cursor++ BYOK Installer
+ * cursor-plus CLI — BYOK Installer
  *
  * Usage:
- *   npx @cometix/ccursor install     # Install extension + apply patches
- *   npx @cometix/ccursor uninstall   # Remove extension + restore patches
- *   npx @cometix/ccursor status      # Check installation status
+ *   npx @hcwhan/cursor-plus install     # Install extension + apply patches
+ *   npx @hcwhan/cursor-plus uninstall   # Remove extension + restore patches
+ *   npx @hcwhan/cursor-plus status      # Check installation status
  */
 
 import { install } from './install.js';
@@ -60,10 +60,10 @@ const commands = {
   },
   help: async () => {
     console.log(`
-ccursor — Cursor++ BYOK Installer
+cursor-plus — BYOK Installer
 
 Commands:
-  install          Install Cursor++ extension and apply patches
+  install          Install cursor-plus extension and apply patches
   uninstall        Remove extension and restore all patches
   update           Upgrade: uninstall then reinstall
   local-mode       Standalone tool: enable Cursor's built-in Local Agent mode

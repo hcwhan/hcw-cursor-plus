@@ -1,15 +1,15 @@
 /**
- * Cursor++ 共享默认值
+ * cursor-plus 共享默认值
  *
  * 这些常量是 installer 与 extension server 共同的兜底数据：
- *   - install 时若 ~/.ccursor/{routes,providers}.json 不存在，installer 用这里的值释放
+ *   - install 时若 ~/.cursor-plus/{routes,providers}.json 不存在，installer 用这里的值释放
  *   - patcher 注入到 Cursor 进程的代码读 routes.json 失败时也用这里的兜底
  *   - extension server 启动时若 routes.json 缺字段，按这里的默认补齐
  *
- * Cursor++/src/server/data/defaults.ts 必须与本文件保持一致。
+ * extension/src/server/data/defaults.ts 必须与本文件保持一致。
  */
 
-export const CCURSOR_DIR_NAME = '.ccursor';
+export const CURSOR_PLUS_DIR_NAME = '.cursor-plus';
 export const ROUTES_FILE_NAME = 'routes.json';
 export const PROVIDERS_FILE_NAME = 'providers.json';
 export const DB_FILE_NAME = 'cursor.db';
@@ -119,7 +119,7 @@ export const DEFAULT_ROUTES = {
 /**
  * BYOK Provider 兜底常量 — server 读不到文件 / 文件损坏时的 fallback。
  * 不放任何 provider,避免"假装有配置"造成的歧义。
- * 用户通过 Cursor++ 设置面板或直接编辑 ~/.ccursor/providers.json 添加。
+ * 用户通过 cursor-plus 设置面板或直接编辑 ~/.cursor-plus/providers.json 添加。
  */
 export const DEFAULT_PROVIDERS = {
   $schemaVersion: 1,

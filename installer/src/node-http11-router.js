@@ -7,7 +7,7 @@
  * before webpack initializes its ConnectRPC transport modules.
  */
 import {
-  CCURSOR_DIR_NAME,
+  CURSOR_PLUS_DIR_NAME,
   DEFAULT_HOST,
   DEFAULT_PORT,
   ROUTES_FILE_NAME,
@@ -26,7 +26,7 @@ const ROUTER_BLOCK_RE = /\/\* (BYOK-HTTP11-ROUTER-V\d+) \*\/[\s\S]*?\/\* \1-END 
 export function buildNodeHttp11RouterPayload({ guardMarker, processLabel }) {
   const fallbackHost = JSON.stringify(DEFAULT_HOST);
   const fallbackPort = String(DEFAULT_PORT);
-  const ccursorDir = JSON.stringify(CCURSOR_DIR_NAME);
+  const cursorPlusDir = JSON.stringify(CURSOR_PLUS_DIR_NAME);
   const routesFile = JSON.stringify(ROUTES_FILE_NAME);
   const guard = JSON.stringify(guardMarker);
   const label = JSON.stringify(processLabel);
@@ -42,7 +42,7 @@ export function buildNodeHttp11RouterPayload({ guardMarker, processLabel }) {
   var _proxyHttpGet=_http.get,_proxyHttpsGet=_https.get;
   var _directHttpOwner=_http.__vscodeOriginal||_http;
   var _directHttpRequest=(_http.__vscodeOriginal&&_http.__vscodeOriginal.request)||_proxyHttpRequest;
-  var ROUTES_PATH=_path.join(_os.homedir(),${ccursorDir},${routesFile});
+  var ROUTES_PATH=_path.join(_os.homedir(),${cursorPlusDir},${routesFile});
   var FALLBACK_HOST=${fallbackHost},FALLBACK_PORT=${fallbackPort};
   var _title=String(process.env.VSCODE_PROCESS_TITLE||""),_widMatch=_title.match(/\\[(\\d+)-\\d+\\]/),WINDOW_ID=_widMatch?_widMatch[1]:null;
   var state={host:FALLBACK_HOST,port:FALLBACK_PORT,base:"http://"+FALLBACK_HOST+":"+FALLBACK_PORT,svcSet:new Set(),methodSet:new Set(),restSet:new Set(),ruleCount:0,restCount:0};

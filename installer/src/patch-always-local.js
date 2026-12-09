@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync, existsSync } from 'fs';
 import * as acorn from 'acorn';
 import { createBackup } from './backup.js';
 import { updateChecksums } from './checksum.js';
-import { CCURSOR_DIR_NAME, ROUTES_FILE_NAME, DEFAULT_HOST, DEFAULT_PORT } from './defaults.js';
+import { CURSOR_PLUS_DIR_NAME, ROUTES_FILE_NAME, DEFAULT_HOST, DEFAULT_PORT } from './defaults.js';
 import { buildNodeHttp11RouterPayload, isNodeHttp11RouterPatched, stripLegacyRouterPayload } from './node-http11-router.js';
 import { disableAgentWebSocket, hasAgentWebSocketStack, isAgentWebSocketDisabled } from './agent-websocket-guard.js';
 
@@ -50,7 +50,7 @@ export function patchAlwaysLocal(paths, log) {
     log?.('  Legacy Agent WebSocket bypass disabled');
   }
 
-  // 3. Wait for the Cursor++ server before the legacy Agent transport starts.
+  // 3. Wait for the cursor-plus server before the legacy Agent transport starts.
   const waited = injectActivateWait(patched, 'always-local', log);
   if (!waited.ok) throw new Error('cursor-always-local activate function not found');
   patched = waited.source;
@@ -134,19 +134,19 @@ export function checkAlwaysLocalPatch(paths, log) {
  * 注入到 cursor-always-local 的 activate 函数体开头。
  * 将 activate 从同步改为 async，轮询 /health 直到 server 响应。
  *
- * host/port 在 Cursor 进程内运行时从 ~/.ccursor/routes.json 读取，
+ * host/port 在 Cursor 进程内运行时从 ~/.cursor-plus/routes.json 读取，
  * 不存在或损坏时回退到 DEFAULT_HOST/PORT。整段代码无 npm 依赖。
  */
 function buildWaitSnippet(processLabel) {
   const fallbackHost = JSON.stringify(DEFAULT_HOST);
   const fallbackPort = String(DEFAULT_PORT);
-  const ccursorDir = JSON.stringify(CCURSOR_DIR_NAME);
+  const cursorPlusDir = JSON.stringify(CURSOR_PLUS_DIR_NAME);
   const routesFile = JSON.stringify(ROUTES_FILE_NAME);
   const label = JSON.stringify(processLabel);
   return `await(async()=>{if(globalThis.${WAIT_MARKER})return;globalThis.${WAIT_MARKER}=true;` +
     `const _label=${label};const _h=require("http");const _fs=require("fs");const _p=require("path");const _o=require("os");` +
     `let _host=${fallbackHost},_port=${fallbackPort};` +
-    `try{const _c=JSON.parse(_fs.readFileSync(_p.join(_o.homedir(),${ccursorDir},${routesFile}),"utf-8"));` +
+    `try{const _c=JSON.parse(_fs.readFileSync(_p.join(_o.homedir(),${cursorPlusDir},${routesFile}),"utf-8"));` +
     `if(_c&&_c.server){_host=_c.server.host||_host;_port=_c.server.port||_port;}}catch{}` +
     `const _deadline=Date.now()+30000;while(Date.now()<_deadline){` +
     `try{await new Promise((ok,no)=>{` +

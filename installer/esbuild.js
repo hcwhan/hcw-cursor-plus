@@ -20,7 +20,7 @@ await esbuild.build({
   },
   external: ['acorn'],
   define: {
-    'process.env.CURSOR2PLUS_VERSION': JSON.stringify(pkg.version),
+    'process.env.CURSOR_PLUS_VERSION': JSON.stringify(pkg.version),
   },
 });
 

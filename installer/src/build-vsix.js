@@ -2,15 +2,15 @@
 /**
  * 构建 vsix 并复制到 installer/vsix/
  *
- * 从 Cursor++ 项目目录构建：
- *   1. 清掉新旧残留 vsix (Cursor++/ 和 installer/vsix/)
+ * 从 extension 项目目录构建：
+ *   1. 清掉新旧残留 vsix (extension/ 和 installer/vsix/)
  *   2. pnpm run package (check-types + lint + esbuild)
  *   3. pnpm exec vsce package
  *   4. 复制 .vsix 到 installer/vsix/
  *
- * 默认 extension root 是 ../Cursor++。
+ * 默认 extension root 是 ../extension。
  * 使用 worktree 测试时可通过环境变量覆盖：
- *   CURSOR2PLUS_EXTENSION_ROOT=../Cursor++-client-fs-edit-runtime npm run build:all
+ *   CURSOR_PLUS_EXTENSION_ROOT=../extension-client-fs-edit-runtime npm run build:all
  */
 import { execSync } from 'child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, unlinkSync } from 'fs';
@@ -19,8 +19,8 @@ import { fileURLToPath } from 'url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const installerRoot = join(__dirname, '..');
-const defaultExtensionRoot = join(installerRoot, '..', 'Cursor++');
-const extensionRootEnv = process.env.CURSOR2PLUS_EXTENSION_ROOT || process.env.CURSORPP_EXTENSION_ROOT;
+const defaultExtensionRoot = join(installerRoot, '..', 'extension');
+const extensionRootEnv = process.env.CURSOR_PLUS_EXTENSION_ROOT;
 const extensionRoot = extensionRootEnv
   ? (isAbsolute(extensionRootEnv) ? extensionRootEnv : resolve(installerRoot, extensionRootEnv))
   : defaultExtensionRoot;
@@ -36,13 +36,13 @@ function clearVsix(dir) {
 clearVsix(extensionRoot);
 clearVsix(vsixDir);
 
-console.log(`[build] Building Cursor++ extension from: ${extensionRoot}`);
+console.log(`[build] Building extension from: ${extensionRoot}`);
 if (!existsSync(join(extensionRoot, 'package.json'))) {
   throw new Error(`Invalid extension root: ${extensionRoot} (package.json not found)`);
 }
 execSync('pnpm run vsix', { cwd: extensionRoot, stdio: 'inherit' });
 
-// 找到生成的 vsix (此时 Cursor++/ 只可能剩下刚打的那一份)
+// 找到生成的 vsix (此时 extension/ 只可能剩下刚打的那一份)
 const vsixFiles = readdirSync(extensionRoot).filter(f => f.endsWith('.vsix'));
 if (vsixFiles.length === 0) throw new Error('No .vsix file generated');
 

@@ -1,5 +1,5 @@
 /**
- * 将 vsix 解压安装到 Cursor.app/extensions/cursor2plus/
+ * 将 vsix 解压安装到 Cursor.app/extensions/cursor-plus/
  *
  * 使用 fflate (纯 JS, WASM 级性能) 解压，比 adm-zip 快 10x+。
  */
@@ -8,8 +8,20 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { dirname, join } from 'path';
 const __pkgRoot = join(__dirname, '..');
 
+// 历史版本释放扩展的目录名；它与 cursor-plus 同时存在会被 Cursor 重复加载，
+// 因此安装和卸载时一并清理。
+const LEGACY_EXTENSION_DIR_NAME = 'cursor2plus';
+
+function removeLegacyExtensionDir(paths, log) {
+  const legacyDir = join(paths.extensionsDir, LEGACY_EXTENSION_DIR_NAME);
+  if (existsSync(legacyDir)) {
+    rmSync(legacyDir, { recursive: true, force: true });
+    log?.('[extension] Removed legacy cursor2plus from extensions/');
+  }
+}
+
 export function installExtension(paths, log) {
-  log?.('[extension] Installing to Cursor.app/extensions/cursor2plus/...');
+  log?.('[extension] Installing to Cursor.app/extensions/cursor-plus/...');
 
   const vsixDir = join(__pkgRoot, 'vsix');
   const vsixFiles = existsSync(vsixDir) ? readdirSync(vsixDir).filter(f => f.endsWith('.vsix')) : [];
@@ -19,7 +31,9 @@ export function installExtension(paths, log) {
   }
 
   const vsixPath = join(vsixDir, vsixFiles[0]);
-  const targetDir = paths.cursor2plusDir;
+  const targetDir = paths.cursorPlusDir;
+
+  removeLegacyExtensionDir(paths, log);
 
   if (existsSync(targetDir)) {
     rmSync(targetDir, { recursive: true, force: true });
@@ -46,16 +60,17 @@ export function installExtension(paths, log) {
 }
 
 export function removeExtension(paths, log) {
-  if (existsSync(paths.cursor2plusDir)) {
-    rmSync(paths.cursor2plusDir, { recursive: true, force: true });
-    log?.('[extension] Removed cursor2plus from extensions/');
+  removeLegacyExtensionDir(paths, log);
+  if (existsSync(paths.cursorPlusDir)) {
+    rmSync(paths.cursorPlusDir, { recursive: true, force: true });
+    log?.('[extension] Removed cursor-plus from extensions/');
   } else {
     log?.('[extension] Not installed');
   }
 }
 
 export function isExtensionInstalled(paths) {
-  return existsSync(join(paths.cursor2plusDir, 'package.json'));
+  return existsSync(join(paths.cursorPlusDir, 'package.json'));
 }
 
 function copyDirSync(src, dest) {

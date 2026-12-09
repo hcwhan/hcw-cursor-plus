@@ -1,5 +1,5 @@
 /**
- * Install 时释放默认资源到 ~/.ccursor/
+ * Install 时释放默认资源到 ~/.cursor-plus/
  *
  * 释放内容:
  *   - routes.json         ← DEFAULT_ROUTES (强制覆盖:白名单由开发者编排,非用户数据)
@@ -31,7 +31,7 @@ import {
   BASE_REDIRECT,
   DEFAULT_REDIRECT,
 } from './defaults.js';
-import { CCURSOR_DIR } from './routes.js';
+import { CURSOR_PLUS_DIR } from './routes.js';
 
 function getCursorStateDbPath() {
   const home = homedir();
@@ -75,7 +75,7 @@ function detectByokMode(log) {
 }
 
 function release(filename, content, log, { force = false } = {}) {
-  const dest = join(CCURSOR_DIR, filename);
+  const dest = join(CURSOR_PLUS_DIR, filename);
   if (!force && existsSync(dest)) {
     log?.(`  ${filename} already exists, keep`);
     return false;
@@ -101,7 +101,7 @@ function resolveAssetPath(filename) {
 }
 
 function copyAsset(filename, log, { force = false } = {}) {
-  const dest = join(CCURSOR_DIR, filename);
+  const dest = join(CURSOR_PLUS_DIR, filename);
   if (!force && existsSync(dest)) {
     log?.(`  ${filename} already exists, keep`);
     return false;
@@ -119,8 +119,8 @@ function copyAsset(filename, log, { force = false } = {}) {
 }
 
 export function releaseDefaults(log) {
-  log?.('[defaults] Releasing to ~/.ccursor/...');
-  mkdirSync(CCURSOR_DIR, { recursive: true });
+  log?.('[defaults] Releasing to ~/.cursor-plus/...');
+  mkdirSync(CURSOR_PLUS_DIR, { recursive: true });
 
   const mode = detectByokMode(log);
   const routes = {

@@ -1,10 +1,10 @@
 /**
- * ccursor install — 完整安装流程
+ * cursor-plus install — 完整安装流程
  *
  * 顺序：
  *   0. 定位 Cursor 安装目录 + 预检
- *   1. 释放默认配置到 ~/.ccursor/
- *   2. 安装扩展到 extensions/cursor2plus/
+ *   1. 释放默认配置到 ~/.cursor-plus/
+ *   2. 安装扩展到 extensions/cursor-plus/
  *   3. 注入 renderer hook (workbench.js)
  *   4. 注入 always-local 拦截 + 签名绕过 + 优先加载 (extensionHostProcess.js)
  *   5. 注入 cursor-agent-host 独立 HTTP/1.1 transport 拦截并禁用 WebSocket
@@ -30,7 +30,7 @@ const warn = msg => console.log(`\x1b[33m[!]\x1b[0m ${msg}`);
 const fail = msg => console.log(`\x1b[31m[X]\x1b[0m ${msg}`);
 
 export async function install() {
-  info('Cursor++ BYOK Installer');
+  info('cursor-plus BYOK Installer');
   console.log('');
 
   // 0. 定位 + 预检
@@ -51,7 +51,7 @@ export async function install() {
   const desktopPatched = desktopCode !== null && isInjectCurrent(desktopCode);
   const glassPatched = glassCode === null || isInjectCurrent(glassCode);
   const hookInjected = desktopPatched && glassPatched;
-  // 旧版 ccursor 注入的 hook (修订号过旧) 无法原地升级: 在改动任何文件之前提示走 update
+  // 旧版 cursor-plus 注入的 hook (修订号过旧) 无法原地升级: 在改动任何文件之前提示走 update
   const hookOutdated = [desktopCode, glassCode].some(code => code !== null && isInjectPatched(code) && !isInjectCurrent(code));
   const alPatched = inspectAlwaysLocalPatch(paths).fullyPatched;
   const agentHostPatched = isAgentHostPatched(paths);
@@ -61,26 +61,26 @@ export async function install() {
     || hasBackup(paths.alwaysLocalSingletonJs) || hasBackup(paths.extensionHostJs) || agentHostBackups;
 
   if (hookOutdated) {
-    warn('Renderer hook was installed by an older ccursor and must be refreshed');
-    warn('Run "ccursor update" to upgrade (uninstall + reinstall, restoring pristine files first)');
+    warn('Renderer hook was installed by an older cursor-plus and must be refreshed');
+    warn('Run "cursor-plus update" to upgrade (uninstall + reinstall, restoring pristine files first)');
     return;
   }
 
   if (extInstalled && hookInjected && alPatched && agentHostPatched && proxy39Ok) {
     ok('Already fully installed');
-    info('To reinstall, run "ccursor uninstall" first');
+    info('To reinstall, run "cursor-plus uninstall" first');
     return;
   }
 
   if (hasBackups && !extInstalled) {
     warn('Found backup files from a previous installation');
-    warn('Run "ccursor uninstall" to clean up before reinstalling');
+    warn('Run "cursor-plus uninstall" to clean up before reinstalling');
     return;
   }
 
   console.log('');
 
-  // 1. 释放默认配置到 ~/.ccursor/ (尊重已有用户文件)
+  // 1. 释放默认配置到 ~/.cursor-plus/ (尊重已有用户文件)
   releaseDefaults(info);
 
   // 2. 安装扩展
@@ -104,5 +104,5 @@ export async function install() {
   console.log('');
   ok('Installation complete!');
   warn('Restart Cursor for changes to take effect.');
-  info('Uninstall: npx @cometix/ccursor uninstall');
+  info('Uninstall: npx @hcwhan/cursor-plus uninstall');
 }

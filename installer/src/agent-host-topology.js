@@ -4,7 +4,7 @@
  * Cursor 在窗口启动时决定一次 agent 拓扑 (CursorAgentHostEnablementService):
  *   this._agentHostEnabled = (cursor_agent_host gate || 私有推理 || 本地 token) && 远端工作区策略
  *   - true  → extension-host 实现: 由 cursor-agent-host 扩展执行 turn
- *   - false → legacy 实现: 经本地 cursor-always-local 发出 RunSSE (Cursor++ 可拦截)
+ *   - false → legacy 实现: 经本地 cursor-always-local 发出 RunSSE (cursor-plus 可拦截)
  * 开关与 cursor-agent-host 扩展同在 3.13.25 引入; gate 内置默认 false, 由服务端 Statsig 灰度开启 (3.23 前后)。
  *
  * 远端工作区 (Remote-SSH / WSL / Dev Container) 的问题 (PR #33):
