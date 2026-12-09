@@ -9,8 +9,7 @@
 <h1 align="center">cursor-plus</h1>
 
 <p align="center">
-  <strong>Bring Your Own Key for Cursor IDE</strong><br/>
-  使用自己的 API Key 驱动 Cursor 的 Agent / Chat / Composer
+  <strong>使用自己的 API Key 驱动 Cursor 的 Agent / Chat / Composer</strong>
 </p>
 
 <p align="center">
@@ -20,61 +19,43 @@
 
 ---
 
-## What is cursor-plus? / cursor-plus 是什么?
-
-cursor-plus lets you use **your own LLM API keys** (Anthropic, OpenAI, Google Gemini, or any OpenAI-compatible provider) with [Cursor IDE](https://cursor.com), bypassing the official subscription. It runs a local BYOK server inside Cursor's extension host, intercepts ConnectRPC/REST traffic, and routes LLM requests to your configured providers.
+## cursor-plus 是什么？
 
 cursor-plus 让你使用**自己的 LLM API Key**（Anthropic / OpenAI / Google Gemini 或任何兼容服务商）驱动 [Cursor IDE](https://cursor.com)，无需官方订阅。它在 Cursor 扩展宿主内运行本地 BYOK 服务器，拦截 ConnectRPC/REST 通信并路由到你配置的服务商。
 
 ---
 
-## Quick Start / 快速开始
+## 快速开始
 
 ```bash
-# Install / 安装
+# 安装
 npx @hcwhan/cursor-plus install
 
-# Restart Cursor, then open the cursor-plus sidebar panel to configure providers
 # 重启 Cursor，打开侧边栏 cursor-plus 面板配置服务商
 
-# Uninstall / 卸载
+# 卸载
 npx @hcwhan/cursor-plus uninstall
 
-# Check installation status / 检查安装状态
+# 检查安装状态
 npx @hcwhan/cursor-plus status
 ```
 
 ---
 
-## Features / 功能特性
+## 功能特性
 
-- **BYOK Mode Toggle** — Sidebar one-click switch between BYOK and official Cursor  
-  **BYOK 模式开关** — 侧边栏一键切换 BYOK 和官方 Cursor
-
-- **Multi-Provider** — Anthropic, OpenAI (Chat + Responses API), Google Gemini, or any compatible endpoint  
-  **多服务商** — Anthropic、OpenAI（Chat + Responses API）、Google Gemini 或任何兼容端点
-
-- **Full Agent Mode** — Tool calling, multi-turn conversations, auto-summarization, checkpoint persistence  
-  **完整 Agent** — 工具调用、多轮对话、自动摘要、检查点持久化
-
-- **Model Config UI** — Visual provider/model management with thinking level, context limits, variant display  
-  **模型配置 UI** — 可视化服务商/模型管理，支持思考档位、上下文限制、变体显示
-
-- **Error Banner** — LLM errors surface as Cursor's native retry banner with retryable/non-retryable classification  
-  **错误横幅** — LLM 错误通过原生重试横幅展示，自动区分可重试/不可重试
-
-- **Per-Window Logging** — Each window gets its own log stream, colored output in LogOutputChannel  
-  **逐窗口日志** — 每个窗口独立日志流，LogOutputChannel 彩色输出
-
-- **Hot-Reload** — Config changes take effect without restarting Cursor  
-  **热重载** — 配置修改无需重启 Cursor 即可生效
-
-- **22 Agent Tools** — Shell, Read, Grep, Glob, StrReplace, Write, Task, MCP, etc.  
-  **22 个 Agent 工具** — Shell、Read、Grep、Glob、StrReplace、Write、Task、MCP 等
+- **BYOK 模式开关** — 侧边栏一键切换 BYOK 和官方 Cursor
+- **多服务商** — Anthropic、OpenAI（Chat + Responses API）、Google Gemini 或任何兼容端点
+- **完整 Agent 模式** — 工具调用、多轮对话、自动摘要、检查点持久化
+- **模型配置 UI** — 可视化服务商/模型管理，支持思考档位、上下文限制、变体显示
+- **错误横幅** — LLM 错误通过原生重试横幅展示，自动区分可重试/不可重试
+- **逐窗口日志** — 每个窗口独立日志流，LogOutputChannel 彩色输出
+- **热重载** — 配置修改无需重启 Cursor 即可生效
+- **22 个 Agent 工具** — Shell、Read、Grep、Glob、StrReplace、Write、Task、MCP 等
 
 ---
 
-## How It Works / 工作原理
+## 工作原理
 
 ```
 Cursor IDE
@@ -92,22 +73,21 @@ Cursor IDE
       └─ Config: ~/.cursor-plus/providers.json + routes.json
 ```
 
-All patches create backup files and are fully reversible via `uninstall`.  
 所有补丁创建备份文件，可通过 `uninstall` 完全还原。
 
 ---
 
-## Configuration / 配置
+## 配置
 
-Config files in `~/.cursor-plus/`:
+配置文件位于 `~/.cursor-plus/`：
 
-| File | Purpose / 用途 |
+| 文件 | 用途 |
 |---|---|
-| `providers.json` | LLM providers, API keys, models / 服务商、密钥、模型定义 |
-| `routes.json` | BYOK toggle + redirect whitelist / BYOK 开关 + 重定向白名单 |
-| `cursor.db` | Conversation persistence / 对话持久化 |
+| `providers.json` | 服务商端点、密钥、模型定义 |
+| `routes.json` | BYOK 开关 + 重定向白名单 |
+| `cursor.db` | 对话持久化（SQLite） |
 
-### Provider Example / 配置示例
+### 服务商示例
 
 ```json
 {
@@ -136,36 +116,33 @@ Config files in `~/.cursor-plus/`:
 
 ---
 
-## Platform / 平台支持
+## 平台支持
 
-| Platform | Status |
+| 平台 | 状态 |
 |---|---|
 | macOS (ARM / Intel) | ✅ |
 | Linux | ✅ |
 | Windows | ✅ |
 
-Requires **Cursor IDE** + **Node.js >= 18**.
+需要 **Cursor IDE** + **Node.js >= 18**。
+当前版本适配 **Cursor 3.31.15**。
 
 ---
 
-## Troubleshooting / 故障排除
+## 故障排除
 
-| Issue / 问题 | Solution / 解决 |
+| 问题 | 解决 |
 |---|---|
-| Cannot sign in after install / 安装后无法登录 | Toggle BYOK OFF in sidebar, then sign in / 侧边栏切 OFF 后登录 |
-| Model not found / 模型未找到 | Add model in sidebar panel / 在面板中添加模型 |
-| LLM 401/403/404 | Check API key & base URL in providers.json / 检查密钥和地址 |
+| 安装后无法登录 | 在侧边栏面板切 OFF，然后正常登录 |
+| 模型未找到 | 在侧边栏面板添加模型，或编辑 `~/.cursor-plus/providers.json` |
+| LLM 401/403/404 | 检查 `providers.json` 中的密钥和 base URL |
 
 ---
 
-## Issues & Feedback / 问题与反馈
+## 问题与反馈
 
-This repository is for **issue tracking and documentation only** — source code is not published.
-
-本仓库仅用于**问题追踪和文档发布** — 源代码不公开。
-
-- [Submit an Issue](https://github.com/hcwhan/hcw-cursor-plus/issues)
-- [LinuxDO Discussion](https://linux.do/t/topic/1926833)
+- [提交 Issue](https://github.com/hcwhan/hcw-cursor-plus/issues)
+- [LinuxDO 讨论](https://linux.do/t/topic/1926833)
 
 ---
 

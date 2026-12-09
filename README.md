@@ -9,11 +9,12 @@
 <h1 align="center">cursor-plus</h1>
 
 <p align="center">
-  <strong>Bring Your Own Key for Cursor IDE</strong>
+  <strong>Use your own API Key to power Cursor's Agent / Chat / Composer</strong>
 </p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@hcwhan/cursor-plus"><img src="https://img.shields.io/npm/v/@hcwhan/cursor-plus" alt="npm" /></a>
+  <a href="https://linux.do/t/topic/1926833"><img src="https://img.shields.io/badge/LinuxDO-Discussion-blue" alt="LinuxDO" /></a>
 </p>
 
 ---
@@ -124,6 +125,7 @@ Config files are stored in `~/.cursor-plus/`:
 | Windows | ✅ |
 
 Requires **Cursor IDE** + **Node.js >= 18**.
+Current version is compatible with **Cursor 3.31.15**.
 
 ---
 
@@ -139,13 +141,11 @@ Requires **Cursor IDE** + **Node.js >= 18**.
 
 ## Issues & Feedback
 
-This repository is for **issue tracking and documentation only** — source code is not published.
-
 - [Submit an Issue](https://github.com/hcwhan/hcw-cursor-plus/issues)
 - [LinuxDO Discussion](https://linux.do/t/topic/1926833)
 
 ---
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@hcwhan/cursor-plus">npm</a>
+  <a href="https://linux.do/t/topic/1926833">LinuxDO</a> · <a href="https://www.npmjs.com/package/@hcwhan/cursor-plus">npm</a>
 </p>
