@@ -402,7 +402,7 @@ export function parseRunRequest(msg: Record<string, unknown>): ParsedRunRequest 
   // MCP meta-tool 模式 (requestContext.mcp_meta_tool_options, proto field 26)
   //
   // Cursor 3.9+ 引入,由 feature gate 控制。开启后客户端不再把第三方 MCP 工具
-  // 塞进扁平 tools[],改为只下发一份"目录"(descriptor),让 LLM 用 GetMcpTools
+  // 塞进扁平 tools[],改为只下发一份"目录"(descriptor),让 LLM 用 GetDynamicTools
   // 按需拉取完整定义 —— 上下文经济学: 装几个 server 就上百个工具,全量预载
   // 会吃掉几万 token,而一次会话通常只用到其中几个。
   //
@@ -422,7 +422,7 @@ export function parseRunRequest(msg: Record<string, unknown>): ParsedRunRequest 
   // 所以工具表(路由用)可由 descriptor 直接构建,只有给 LLM 看的 schema 需按需拉。
   const mcpMetaTool = parseMcpMetaToolOptions(requestContext?.mcpMetaToolOptions)
 
-  // meta-tool 开启时,把 descriptor 里的工具补进合并表,保证 CallMcpTool 能路由。
+  // meta-tool 开启时,把 descriptor 里的工具补进合并表,保证 CallDynamicTool 能路由。
   // 已在扁平表里的(白名单 server)不覆盖,避免丢掉其完整 description/inputSchema。
   if (mcpMetaTool) {
     for (const d of mcpMetaTool.descriptors) {

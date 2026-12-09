@@ -330,6 +330,71 @@ describe('transformMessages — Anthropic tool_result 聚合', () => {
   )
 })
 
+describe('transformMessages — 旧工具名历史降级', () => {
+  it.each(['CallMcpTool', 'call_mcp_tool', 'GetMcpTools', 'get_mcp_tools'] as const)(
+    '把旧工具名 %s 的 tool_use 降级为文本，避免透传给 provider',
+    (legacyToolName) => {
+      const result = transformMessages([
+        {
+          role: 'assistant',
+          content: [
+            { type: 'tool_use', id: 'call_legacy', name: legacyToolName, input: { namespace: 'n', toolName: 't' } },
+          ],
+        },
+        { role: 'tool', toolCallId: 'call_legacy', toolName: legacyToolName, content: 'ok' },
+      ], 'anthropic')
+
+      const serialized = JSON.stringify(result)
+      expect(serialized).toContain(`previous unsupported tool call: ${legacyToolName}`)
+      expect(serialized).not.toContain(`"type":"tool_use","id":"call_legacy"`)
+    },
+  )
+
+  it.each(['CallDynamicTool', 'GetDynamicTools'] as const)(
+    '当前工具名 %s 不会被历史降级误伤',
+    (currentToolName) => {
+      const result = transformMessages([
+        {
+          role: 'assistant',
+          content: [
+            { type: 'tool_use', id: 'call_current', name: currentToolName, input: { namespace: 'n', toolName: 't' } },
+          ],
+        },
+        { role: 'tool', toolCallId: 'call_current', toolName: currentToolName, content: 'ok' },
+      ], 'anthropic')
+
+      const serialized = JSON.stringify(result)
+      expect(serialized).toContain(`"name":"${currentToolName}"`)
+      expect(serialized).not.toContain('previous unsupported tool call')
+    },
+  )
+
+  it('旧工具与当前工具混合时，真实 tool result 仍紧跟 assistant', () => {
+    const messages = [
+      {
+        role: 'assistant' as const,
+        content: [
+          { type: 'tool_use' as const, id: 'call_legacy', name: 'CallMcpTool', input: { namespace: 'n', toolName: 't' } },
+          { type: 'tool_use' as const, id: 'call_read', name: 'Read', input: { path: 'a.ts' } },
+        ],
+      },
+      { role: 'tool' as const, toolCallId: 'call_legacy', toolName: 'CallMcpTool', content: 'legacy result' },
+      { role: 'tool' as const, toolCallId: 'call_read', toolName: 'Read', content: 'read result' },
+    ]
+
+    const openai = transformMessages(messages, 'openai-chat')
+    expect(openai[0].role).toBe('assistant')
+    expect(openai[1].role).toBe('tool')
+    expect(openai[1].toolCallId).toBe('call_read')
+    expect(openai[2].role).toBe('user')
+    expect(JSON.stringify(openai[2])).toContain('CallMcpTool')
+
+    const anthropic = transformMessages(messages, 'anthropic')
+    expect(JSON.stringify(anthropic)).toContain('read result')
+    expect(JSON.stringify(anthropic)).not.toContain('No result provided')
+  })
+})
+
 describe('transformMessages — 跨 provider 完整场景', () => {
   it('anthropic 对话接续 OpenAI Responses', () => {
     const messages: LLMMessage[] = [

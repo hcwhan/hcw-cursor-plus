@@ -21,7 +21,7 @@
  * 实测 (2026-08-07):
  *   ref_only 下 requestContext 与顶层 mcp_tools **同时缺席**,
  *   parseRunRequest 两条数据源全落空 → mcpToolsCount: 0,
- *   LLM 只剩内置的 ListMcpResources / FetchMcpResource / CallMcpTool,
+ *   LLM 只剩内置的 ListMcpResources / FetchMcpResource / CallDynamicTool,
  *   动态 MCP 工具(decompile / list_funcs …)全部消失。
  *
  * 本模块负责: 严格串行取回四个引用并分别解码为 Rules / Skills /

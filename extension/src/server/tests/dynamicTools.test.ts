@@ -263,16 +263,16 @@ describe('未知 namespace', () => {
   })
 })
 
-describe('3.17 参数兼容与大结果溢写', () => {
-  it('优先读取 dynamic namespace,同时兼容旧 server/tool_name 参数', () => {
+describe('查询参数与大结果溢写', () => {
+  it('读取 dynamic namespace 参数并校验非法输入', () => {
     expect(parseDynamicToolsQuery({ namespace: 'new', server: 'old', toolName: 't' })).toEqual({
       namespace: 'new',
       toolName: 't',
       pattern: undefined,
     })
     expect(parseDynamicToolsQuery({ server: 'old', tool_name: 'legacy' })).toEqual({
-      namespace: 'old',
-      toolName: 'legacy',
+      namespace: undefined,
+      toolName: undefined,
       pattern: undefined,
     })
     expect(validateDynamicToolsQuery({ toolName: 'orphan' })).toContain('requires namespace')

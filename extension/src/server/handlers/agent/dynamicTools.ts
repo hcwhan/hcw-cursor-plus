@@ -200,18 +200,14 @@ export interface DynamicToolsQuery {
     pattern?: string;
 }
 
-/** 同时接受 3.17 dynamic profile 与旧 meta-MCP profile 的参数名。 */
+/** 读取 dynamic namespace discovery 的查询参数。 */
 export function parseDynamicToolsQuery(input: Record<string, unknown>): DynamicToolsQuery {
     const namespace = typeof input.namespace === 'string' && input.namespace
         ? input.namespace
-        : typeof input.server === 'string' && input.server
-            ? input.server
-            : undefined;
+        : undefined;
     const toolName = typeof input.toolName === 'string' && input.toolName
         ? input.toolName
-        : typeof input.tool_name === 'string' && input.tool_name
-            ? input.tool_name
-            : undefined;
+        : undefined;
     return {
         namespace,
         toolName,

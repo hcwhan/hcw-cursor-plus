@@ -50,7 +50,6 @@ const commands = {
       'out/vs/workbench/workbench.desktop.main.js',
       'out/vs/workbench/workbench.glass.main.js',
       'out/vs/workbench/api/node/extensionHostProcess.js',
-      'out/vs/code/electron-utility/alwaysLocalSingleton/alwaysLocalSingletonMain.js',
     ];
     for (const rel of targets) {
       if (restoreBackup(join(paths.appRoot, rel), 'local-mode', info)) restored++;

@@ -42,8 +42,8 @@ export function patchAlwaysLocal(paths, log) {
     log?.('  HTTP/1.1 whitelist router already active');
   }
 
-  // 2. Cursor 3.16+ embeds the same Agent WebSocket selector in the legacy
-  //    bundle. It must be disabled too or false/auto topology can bypass HTTP.
+  // 2. The legacy Agent bundle embeds the same Agent WebSocket selector.
+  //    It must be disabled too or false/auto topology can bypass HTTP.
   const websocket = disableAgentWebSocket(patched, 'cursor-always-local main.js');
   patched = websocket.source;
   if (websocket.required) {
@@ -168,7 +168,7 @@ export function injectActivateWait(source, processLabel, log) {
     return { source, changed: false, ok: true };
   }
 
-  const position = findActivateInsertPosition(source, log);
+  const position = findActivateExportedFunction(source, log);
   if (!position) return { source, changed: false, ok: false };
 
   const asyncPrefix = position.isAsync ? '' : 'async ';
@@ -183,102 +183,12 @@ export function injectActivateWait(source, processLabel, log) {
 /**
  * AST 定位 cursor-always-local 的 activate 函数体开头。
  *
- * 匹配 AST 指纹（跨版本兼容，不依赖变量名或空格格式）：
- *   AssignmentExpression
- *     left: MemberExpression(object: Identifier, property: "activate")
- *     right: FunctionExpression
- *       body: BlockStatement ← 函数体 { 之后就是插入点
- *
- * 验证条件：
- *   1. 赋值右侧是 FunctionExpression（非箭头函数）
- *   2. 同一源码区域内存在 .deactivate= 赋值（确认是扩展主模块）
+ * webpack 导出表形态:
+ *   n.d(r, {activate: ()=>lkt, deactivate: ()=>ukt}) + function lkt(n) { ... }
  *
  * 返回 { bodyStart, funcKeyword, isAsync } 或 null。
  */
-function findActivateInsertPosition(source, log) {
-  // 模式 A (3.1.17): .activate = function(n) { ... }
-  const resultA = findActivateAssignment(source, log);
-  if (resultA) return resultA;
-
-  // 模式 B (3.2.11+): n.d(r, {activate: ()=>lkt}) + function lkt(n) { ... }
-  const resultB = findActivateExportedFunction(source, log);
-  if (resultB) return resultB;
-
-  return null;
-}
-
-function findActivateAssignment(source, log) {
-  const NEEDLE = 'activate';
-  const LOOKBACK = 10;
-  let searchFrom = 0;
-
-  while (true) {
-    const idx = source.indexOf(NEEDLE, searchFrom);
-    if (idx < 0) break;
-    searchFrom = idx + NEEDLE.length;
-
-    if (idx > 0 && /[a-zA-Z_$]/.test(source[idx - 1])) continue;
-    if (idx + NEEDLE.length < source.length && /[a-zA-Z0-9_$]/.test(source[idx + NEEDLE.length])) continue;
-
-    const before = source.substring(Math.max(0, idx - LOOKBACK), idx).trimEnd();
-    if (!before.endsWith('.')) continue;
-
-    const dotPos = idx - 1 - (before.length - before.trimEnd().length);
-    let lhsStart = dotPos;
-    while (lhsStart > 0 && /[a-zA-Z0-9_$]/.test(source[lhsStart - 1])) lhsStart--;
-
-    let i = idx + NEEDLE.length;
-    while (i < source.length && /[\s=]/.test(source[i])) i++;
-
-    const funcKeyword = i;
-    const ahead = source.substring(i, i + 20);
-    if (!ahead.startsWith('function') && !ahead.startsWith('async')) continue;
-
-    while (i < source.length && source[i] !== '(') i++;
-    if (i >= source.length) continue;
-
-    let parenDepth = 0;
-    for (; i < source.length; i++) {
-      if (source[i] === '(') parenDepth++;
-      if (source[i] === ')') { parenDepth--; if (parenDepth === 0) { i++; break; } }
-    }
-
-    while (i < source.length && source[i] !== '{') i++;
-    if (i >= source.length) continue;
-
-    const bodyStart = i + 1;
-
-    const snippet = source.substring(lhsStart, bodyStart) + '}';
-    let ast;
-    try {
-      ast = acorn.parse(snippet, { ecmaVersion: 2022 });
-    } catch {
-      continue;
-    }
-
-    const stmt = ast.body[0];
-    if (!stmt || stmt.type !== 'ExpressionStatement') continue;
-    const expr = stmt.expression;
-    if (!expr || expr.type !== 'AssignmentExpression') continue;
-    if (!expr.left || expr.left.type !== 'MemberExpression') continue;
-    const prop = expr.left.property;
-    if (!prop || (prop.type === 'Identifier' && prop.name !== 'activate')) continue;
-    if (!expr.right || expr.right.type !== 'FunctionExpression') continue;
-
-    const VERIFY_RANGE = 5000;
-    const nearbyRange = source.substring(Math.max(0, lhsStart - VERIFY_RANGE), Math.min(source.length, bodyStart + VERIFY_RANGE));
-    if (!nearbyRange.includes('.deactivate') && !nearbyRange.includes('deactivate')) continue;
-
-    log?.(`  AST match: .activate = FunctionExpression at ${lhsStart}, body at ${bodyStart}`);
-    return { bodyStart, funcKeyword, isAsync: expr.right.async === true };
-  }
-
-  return null;
-}
-
 function findActivateExportedFunction(source, log) {
-  // 3.2.11+ webpack exports 模式:
-  //   n.d(r, {activate: ()=>lkt, deactivate: ()=>ukt})
   // 需要 AST 精确匹配: 找 ObjectExpression 中 activate 属性的 ArrowFunction 返回的标识符
 
   // 1. 扫描 "activate" 出现位置，提取包含它的对象字面量片段

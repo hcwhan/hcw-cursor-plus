@@ -8,9 +8,7 @@
  *   3. 注入 renderer hook (workbench.js)
  *   4. 注入 always-local 拦截 + 签名绕过 + 优先加载 (extensionHostProcess.js)
  *   5. 注入 cursor-agent-host 独立 HTTP/1.1 transport 拦截并禁用 WebSocket
- *   6. Cursor 3.9+ always-local singleton BYOK router + HTTP/1.1 proxy 修补
- *   7. KaTeX CSS link 修补 (workbench.html)
- *   8. 提示重启
+ *   6. 提示重启
  */
 import { existsSync, readFileSync } from 'fs';
 import { findCursorPathsDetailed, formatDiagnostic } from './detect.js';
@@ -19,9 +17,6 @@ import { hasBackup } from './backup.js';
 import { isInjectCurrent, isInjectPatched, patchInject } from './patch-inject.js';
 import { inspectAlwaysLocalPatch, patchAlwaysLocal } from './patch-always-local.js';
 import { getAgentHostBackupTargets, isAgentHostPatched, patchAgentHost } from './patch-agent-host.js';
-import { patchKatex } from './patch-katex.js';
-import { patchProxy39, needsProxy39Patch, isProxy39Patched } from './patch-proxy-39.js';
-// delete-fix 已移除 — 3.2.11 原生 tombstoneDeletedComposer 已覆盖
 import { releaseDefaults } from './release-defaults.js';
 
 const ok = msg => console.log(`\x1b[32m[OK]\x1b[0m ${msg}`);
@@ -43,22 +38,21 @@ export async function install() {
     throw new Error('Cursor installation not found');
   }
   info(`Cursor: ${paths.appRoot}`);
-  info(`Version: ${paths.cursorVersion}${paths.hasGlass ? ' (glass)' : ''}`);
+  info(`Version: ${paths.cursorVersion}`);
 
   const extInstalled = isExtensionInstalled(paths);
   const desktopCode = existsSync(paths.workbenchJs) ? readFileSync(paths.workbenchJs, 'utf-8') : null;
   const glassCode = existsSync(paths.glassJs) ? readFileSync(paths.glassJs, 'utf-8') : null;
   const desktopPatched = desktopCode !== null && isInjectCurrent(desktopCode);
-  const glassPatched = glassCode === null || isInjectCurrent(glassCode);
+  const glassPatched = glassCode !== null && isInjectCurrent(glassCode);
   const hookInjected = desktopPatched && glassPatched;
   // 旧版 cursor-plus 注入的 hook (修订号过旧) 无法原地升级: 在改动任何文件之前提示走 update
   const hookOutdated = [desktopCode, glassCode].some(code => code !== null && isInjectPatched(code) && !isInjectCurrent(code));
   const alPatched = inspectAlwaysLocalPatch(paths).fullyPatched;
   const agentHostPatched = isAgentHostPatched(paths);
-  const proxy39Ok = !needsProxy39Patch(paths) || isProxy39Patched(paths);
   const agentHostBackups = getAgentHostBackupTargets(paths).some(file => hasBackup(file, 'agent-host'));
   const hasBackups = hasBackup(paths.workbenchJs) || hasBackup(paths.glassJs) || hasBackup(paths.alwaysLocalMain)
-    || hasBackup(paths.alwaysLocalSingletonJs) || hasBackup(paths.extensionHostJs) || agentHostBackups;
+    || hasBackup(paths.extensionHostJs) || agentHostBackups;
 
   if (hookOutdated) {
     warn('Renderer hook was installed by an older cursor-plus and must be refreshed');
@@ -66,7 +60,7 @@ export async function install() {
     return;
   }
 
-  if (extInstalled && hookInjected && alPatched && agentHostPatched && proxy39Ok) {
+  if (extInstalled && hookInjected && alPatched && agentHostPatched) {
     ok('Already fully installed');
     info('To reinstall, run "cursor-plus uninstall" first');
     return;
@@ -92,14 +86,8 @@ export async function install() {
   // 4. Always-local + sig bypass
   patchAlwaysLocal(paths, info);
 
-  // 5. Independent Agent Host transport (3.13+)
+  // 5. Independent Agent Host transport
   patchAgentHost(paths, info);
-
-  // 6. Cursor 3.9+ always-local singleton BYOK router + HTTP/1.1 proxy sync
-  patchProxy39(paths, info);
-
-  // 7. KaTeX CSS link (workbench.html + checksum)
-  patchKatex(paths, info);
 
   console.log('');
   ok('Installation complete!');

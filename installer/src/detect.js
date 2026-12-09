@@ -81,26 +81,17 @@ function readCursorVersion(appRoot) {
   }
 }
 
-function parseSemver(v) {
-  const [major = 0, minor = 0, patch = 0] = v.split('.').map(Number);
-  return { major, minor, patch };
-}
-
 function buildPaths(appRoot) {
   const cursorVersion = readCursorVersion(appRoot);
-  const semver = parseSemver(cursorVersion);
-  const hasGlass = semver.major > 3 || (semver.major === 3 && semver.minor >= 8);
   return {
     appRoot,
     cursorVersion,
-    hasGlass,
     workbenchJs: join(appRoot, 'out', 'vs', 'workbench', 'workbench.desktop.main.js'),
     glassJs: join(appRoot, 'out', 'vs', 'workbench', 'workbench.glass.main.js'),
     alwaysLocalMain: join(appRoot, 'extensions', 'cursor-always-local', 'dist', 'main.js'),
     agentHostDist: join(appRoot, 'extensions', 'cursor-agent-host', 'dist'),
     agentHostMain: join(appRoot, 'extensions', 'cursor-agent-host', 'dist', 'main.js'),
     agentHostPackageJson: join(appRoot, 'extensions', 'cursor-agent-host', 'package.json'),
-    alwaysLocalSingletonJs: join(appRoot, 'out', 'vs', 'code', 'electron-utility', 'alwaysLocalSingleton', 'alwaysLocalSingletonMain.js'),
     extensionHostJs: getExtensionHostPath(appRoot),
     productJson: join(appRoot, 'product.json'),
     extensionsDir: join(appRoot, 'extensions'),

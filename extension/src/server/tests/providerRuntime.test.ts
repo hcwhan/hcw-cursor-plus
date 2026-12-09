@@ -66,7 +66,7 @@ it('resolvePromptProfile exposes provider-specific prompt and tool metadata', ()
   // cursor-plus 把 OpenAI 拆成 openai-chat / openai-responses 两种 ProviderType
   expect(openaiProfile.provider).toBe('openai-chat')
   expect(openaiProfile.systemPromptStyle).toBe('openai-main')
-  // OPENAI_VOCAB: Shell ReadFile ApplyPatch Write SwitchMode CallMcpTool ListMcpResources FetchMcpResource ReadLints
+  // OPENAI_VOCAB: Shell ReadFile ApplyPatch Write SwitchMode CallDynamicTool GetDynamicTools ListMcpResources FetchMcpResource ReadLints
   expect(openaiProfile.promptVocabulary.join(' ')).toMatch(/ApplyPatch/)
   expect(openaiProfile.toolCatalog.observedTranscriptTools.join(' ')).toMatch(/ReadFile/)
 

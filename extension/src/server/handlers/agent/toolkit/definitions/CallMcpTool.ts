@@ -16,8 +16,6 @@ import type { ToolRegistryEntry } from '../types';
  *    再用本工具调用。实测官方 LLM 侧工具名为 CallDynamicTool,参数
  *    namespace / toolName / arguments (analysis/mcp-dynamic-tools.md)。
  *
- * 历史遗留: 旧版本(及本项目早期实现)用名 CallMcpTool、参数 server;
- * 两者都保留为别名,避免会话中途升级时正在进行的调用失配。
  */
 
 const DESCRIPTION = `Invoke a single tool from a dynamic namespace (e.g. an MCP server).
@@ -82,7 +80,7 @@ const GEMINI = {
 
 export const CallMcpToolTool: ToolRegistryEntry = {
     canonicalName: 'CallDynamicTool',
-    aliases: ['CallDynamicTool', 'call_dynamic_tool', 'CallMcpTool', 'call_mcp_tool'],
+    aliases: ['CallDynamicTool', 'call_dynamic_tool'],
     cursorToolType: 'mcpToolCall',
     execArgsType: 'mcpArgs',
     llmToolByProvider: {
@@ -95,15 +93,15 @@ export const CallMcpToolTool: ToolRegistryEntry = {
         args: toProtoValueMap(obj(input.args)),
         toolCallId: callId,
         providerIdentifier: str(input.providerIdentifier ?? input.provider),
-        toolName: str(input.toolName ?? input.tool_name),
-        serverIdentifier: str(input.serverIdentifier ?? input.server_identifier),
+        toolName: str(input.toolName),
+        serverIdentifier: str(input.serverIdentifier),
     }),
     buildExecArgs: (input, callId) => ({
         name: input.name || '',
         args: toProtoValueMap((input.args as Record<string, unknown>) || {}),
         toolCallId: callId,
         providerIdentifier: input.providerIdentifier || input.provider || '',
-        toolName: input.toolName || input.tool_name || '',
-        serverIdentifier: input.serverIdentifier || input.server_identifier || '',
+        toolName: input.toolName || '',
+        serverIdentifier: input.serverIdentifier || '',
     }),
 };

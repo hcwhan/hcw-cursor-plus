@@ -8,7 +8,6 @@ import { isExtensionInstalled } from './extension-embed.js';
 import { hasBackup } from './backup.js';
 import { CURSOR_PLUS_DIR } from './routes.js';
 import { PROVIDERS_FILE_NAME, ROUTES_FILE_NAME } from './defaults.js';
-import { needsProxy39Patch, isProxy39Patched, getProxy39Target } from './patch-proxy-39.js';
 import { inspectAlwaysLocalPatch } from './patch-always-local.js';
 import { getAgentHostBackupTargets, inspectAgentHostPatch } from './patch-agent-host.js';
 import { isInjectCurrent, isInjectPatched } from './patch-inject.js';
@@ -41,7 +40,7 @@ export async function status() {
       : isInjectCurrent(wb) ? ok('Renderer hook injected (desktop)')
         : fail('Renderer hook outdated (desktop) — run "cursor-plus update"'));
   } else {
-    console.log(na('workbench.desktop.main.js not found'));
+    console.log(fail('workbench.desktop.main.js not found'));
   }
 
   // Inject (glass / Agent Window)
@@ -53,7 +52,7 @@ export async function status() {
       : isInjectCurrent(gl) ? ok('Renderer hook injected (glass)')
         : fail('Renderer hook outdated (glass) — run "cursor-plus update"'));
   } else {
-    console.log(na('workbench.glass.main.js not found (pre-3.8)'));
+    console.log(fail('workbench.glass.main.js not found'));
   }
 
   // Legacy Agent transport (cursor-always-local)
@@ -71,22 +70,17 @@ export async function status() {
     console.log(na('cursor-always-local not found'));
   }
 
-  // Independent Agent Host transport (Cursor 3.13+)
+  // Independent Agent Host transport
   const agentHost = inspectAgentHostPatch(paths);
   if (!agentHost.present) {
-    console.log(na('cursor-agent-host not found (pre-3.13)'));
+    console.log(fail('cursor-agent-host not found'));
   }
   else {
     console.log(agentHost.router ? ok('Agent Host HTTP/1.1 router active') : fail('Agent Host HTTP/1.1 router missing'));
     console.log(agentHost.wait ? ok('Agent Host server wait active') : fail('Agent Host server wait missing'));
-    if (agentHost.turnRouteRequired) {
-      console.log(agentHost.turnRoute
-        ? ok('Agent Host turn route guarded (BYOK → connect, OFF unchanged)')
-        : fail('Agent Host turn route unguarded (BYOK turns may reach managed-local)'));
-    }
-    else {
-      console.log(na('Agent Host turn router not present (pre-3.16.29)'));
-    }
+    console.log(agentHost.turnRoute
+      ? ok('Agent Host turn route guarded (BYOK → connect, OFF unchanged)')
+      : fail('Agent Host turn route unguarded (BYOK turns may reach managed-local)'));
     console.log(agentHost.networkTargets.length > 0
       ? ok(`Agent Host network target verified (${agentHost.networkTargets.map(file => file.split(/[\\/]/).pop()).join(', ')})`)
       : fail('Agent Host network target not found'));
@@ -96,7 +90,7 @@ export async function status() {
         : fail('Agent Host WebSocket bypass is active'));
     }
     else {
-      console.log(na('Agent Host WebSocket transport not present (3.13–3.15)'));
+      console.log(na('Agent Host WebSocket transport not present'));
     }
   }
 
@@ -107,13 +101,6 @@ export async function status() {
     console.log(bypassed ? ok('Signature bypass active') : fail('Signature bypass not active'));
   } else {
     console.log(na('extensionHostProcess.js not found'));
-  }
-
-  // Cursor 3.9+ always-local singleton BYOK router/proxy sync
-  if (needsProxy39Patch(paths)) {
-    console.log(isProxy39Patched(paths) ? ok('Cursor 3.9 singleton BYOK router/proxy patch active') : fail('Cursor 3.9 singleton BYOK router/proxy patch missing'));
-  } else if (existsSync(getProxy39Target(paths))) {
-    console.log(na('Cursor 3.9 singleton BYOK router/proxy patch not required'));
   }
 
   // ~/.cursor-plus 资源
@@ -129,7 +116,6 @@ export async function status() {
     paths.workbenchJs,
     paths.glassJs,
     paths.alwaysLocalMain,
-    paths.alwaysLocalSingletonJs,
     paths.extensionHostJs,
     paths.productJson,
     ...getAgentHostBackupTargets(paths),

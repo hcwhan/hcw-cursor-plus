@@ -1,5 +1,5 @@
 /**
- * Cursor Agent Host patch (3.13+).
+ * Cursor Agent Host patch.
  *
  * Agent Host runs in a dedicated Extension Host role, so the legacy
  * cursor-always-local process router cannot affect its independent transport.
@@ -16,8 +16,6 @@ import { hasActivateWait, injectActivateWait } from './patch-always-local.js';
 import { buildNodeHttp11RouterPayload, isNodeHttp11RouterPatched, stripLegacyRouterPayload } from './node-http11-router.js';
 import { assertTurnRouteShape, guardTurnRoute, isTurnRouteGuarded, mayContainTurnRoute } from './agent-turn-route-guard.js';
 import {
-  AGENT_WS_GATE_MARKER,
-  AGENT_WS_ORIGINS_MARKER,
   disableAgentWebSocket,
   hasAgentWebSocketStack,
   isAgentWebSocketDisabled,
@@ -26,9 +24,6 @@ import {
 export { disableAgentWebSocket, hasAgentWebSocketStack, isAgentWebSocketDisabled };
 const TAG = 'agent-host';
 export const AGENT_HOST_ROUTER_MARKER = '__byokAgentHostUrlRewrite';
-// Backward-compatible export names; new injections use topology-neutral markers.
-export const AGENT_HOST_WS_GATE_MARKER = AGENT_WS_GATE_MARKER;
-export const AGENT_HOST_WS_ORIGINS_MARKER = AGENT_WS_ORIGINS_MARKER;
 
 const ENTRY_FINGERPRINTS = [
   'cursorAgentHostEnabled',
@@ -141,10 +136,10 @@ function prepareAgentHostPatch(paths, log) {
     log?.(`  Agent WebSocket disabled in content-matched chunk: ${basename(file)}`);
   }
 
-  // Turn 路由守卫 (3.16.29+): BYOK 接管 RunSSE 时把 managed-local eligible 改走 connect。
-  // 3.16.29–3.18.25 在懒加载 chunk, 3.19.19+ 在 main.js —— 按内容扫描全部 dist 文件。
+  // Turn 路由守卫: BYOK 接管 RunSSE 时把 managed-local eligible 改走 connect。
+  // 守卫按内容扫描全部 dist 文件。
   const distFiles = listDistJavaScript(paths).map(file => ({ file, source: patchedByFile.get(file) ?? readFileSync(file, 'utf-8') }));
-  const { required: turnRouteRequired } = assertTurnRouteShape(distFiles);
+  assertTurnRouteShape(distFiles);
   let turnRouteTargets = 0;
   for (const { file, source } of distFiles) {
     if (!mayContainTurnRoute(source)) continue;
@@ -161,13 +156,12 @@ function prepareAgentHostPatch(paths, log) {
     if (source !== originalByFile.get(file)) parseBundle(source, basename(file));
   }
 
-  return { originalByFile, patchedByFile, networkTargets, websocketTargets, turnRouteRequired, turnRouteTargets };
+  return { originalByFile, patchedByFile, networkTargets, websocketTargets, turnRouteTargets };
 }
 
 export function patchAgentHost(paths, log) {
   if (!hasAgentHost(paths)) {
-    log?.('[agent-host] Not present (Cursor < 3.13), skipping');
-    return false;
+    throw new Error('cursor-agent-host not found');
   }
 
   log?.('[agent-host] Patching independent Agent Host transport...');
@@ -192,24 +186,9 @@ export function patchAgentHost(paths, log) {
 }
 
 export function inspectAgentHostPatch(paths) {
-  if (!hasAgentHost(paths)) {
-    return {
-      present: false,
-      required: false,
-      fullyPatched: true,
-      entryValid: true,
-      router: true,
-      wait: true,
-      turnRoute: true,
-      turnRouteRequired: false,
-      networkTargets: [],
-      websocketTargets: [],
-      websocketDisabled: true,
-      errors: [],
-    };
-  }
-
+  const present = hasAgentHost(paths);
   const errors = [];
+  if (!present) errors.push('cursor-agent-host not found');
   const packageValid = hasValidPackage(paths);
   if (!packageValid) errors.push('package fingerprint mismatch');
   let entry = '';
@@ -222,11 +201,10 @@ export function inspectAgentHostPatch(paths) {
   const wait = Boolean(entry) && hasActivateWait(entry);
 
   // Turn 路由守卫: 存在 eligible 分支的文件必须全部已守卫
-  let turnRouteRequired = false;
   let turnRoute = true;
   try {
     const distFiles = listDistJavaScript(paths).map(file => ({ file, source: readFileSync(file, 'utf-8') }));
-    turnRouteRequired = assertTurnRouteShape(distFiles).required;
+    assertTurnRouteShape(distFiles);
     for (const { file, source } of distFiles) {
       if (mayContainTurnRoute(source) && !isTurnRouteGuarded(source, basename(file))) turnRoute = false;
     }
@@ -235,7 +213,7 @@ export function inspectAgentHostPatch(paths) {
     turnRoute = false;
     errors.push(error.message);
   }
-  if (turnRouteRequired && !turnRoute) errors.push('turn route not guarded (managed-local eligible reachable under BYOK)');
+  if (!turnRoute) errors.push('turn route not guarded (managed-local eligible reachable under BYOK)');
 
   let networkTargets = [];
   try { networkTargets = findAgentHostNetworkTargets(paths); }
@@ -257,17 +235,15 @@ export function inspectAgentHostPatch(paths) {
     }
   }
 
-  const fullyPatched = packageValid && entryValid && router && wait && turnRoute
+  const fullyPatched = present && packageValid && entryValid && router && wait && turnRoute
     && networkTargets.length > 0 && websocketDisabled && errors.length === 0;
   return {
-    present: true,
-    required: true,
+    present,
     fullyPatched,
     entryValid,
     router,
     wait,
     turnRoute,
-    turnRouteRequired,
     networkTargets,
     websocketTargets,
     websocketDisabled,
@@ -281,8 +257,8 @@ export function isAgentHostPatched(paths) {
 
 export function checkAgentHostPatch(paths, log) {
   if (!hasAgentHost(paths)) {
-    log?.('  cursor-agent-host not present (pre-3.13, not required)');
-    return true;
+    log?.('  [FAIL] cursor-agent-host not found');
+    return false;
   }
 
   const current = inspectAgentHostPatch(paths);
@@ -296,9 +272,7 @@ export function checkAgentHostPatch(paths, log) {
     log?.(`  [OK] Agent Host entry/router/activate target found`);
     log?.(`  [OK] ${prepared.networkTargets.length} network chunk(s) found by semantic fingerprints`);
     log?.(`  [OK] ${prepared.websocketTargets} WebSocket chunk(s) can be disabled`);
-    log?.(prepared.turnRouteRequired
-      ? `  [OK] turn route guard target found in ${prepared.turnRouteTargets} file(s)`
-      : '  [OK] turn router not present (pre-3.16.29, not required)');
+    log?.(`  [OK] turn route guard target found in ${prepared.turnRouteTargets} file(s)`);
     return true;
   }
   catch (error) {

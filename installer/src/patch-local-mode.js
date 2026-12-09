@@ -9,7 +9,6 @@
  *   - workbench.desktop.main.js (Editor Window: Agent 运行/模型/遥测/UI)
  *   - workbench.glass.main.js (Agent Window: 同上)
  *   - extensionHostProcess.js (EHP: agentExecProvider.runLocalAgent)
- *   - alwaysLocalSingletonMain.js (utility process: 编译标志引用)
  *
  * 启用后 Cursor 进入 Local Agent 模式:
  *   - Agent 运行走 extension host 内的 agentExecProvider，直接调 LLM API
@@ -18,7 +17,7 @@
  *   - 通过 CURSOR_LOCAL_AGENT_BASE_URL / CURSOR_LOCAL_AGENT_API_KEY 环境变量配置
  *   - 或通过 Settings UI 的 Base URL + API Key 输入框配置
  *
- * 此补丁独立于 inject/always-local/katex 补丁管线:
+ * 此补丁独立于 inject/always-local 补丁管线:
  *   - 使用独立的 backup tag 'local-mode'
  *   - 可单独 install/uninstall
  *   - 不影响 BYOK Server 的 ConnectRPC 代理方案
@@ -37,7 +36,6 @@ const TARGET_FILES = [
   'out/vs/workbench/workbench.desktop.main.js',
   'out/vs/workbench/workbench.glass.main.js',
   'out/vs/workbench/api/node/extensionHostProcess.js',
-  'out/vs/code/electron-utility/alwaysLocalSingleton/alwaysLocalSingletonMain.js',
 ];
 
 export function patchLocalMode(paths, log) {

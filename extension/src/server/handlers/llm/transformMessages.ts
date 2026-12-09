@@ -12,6 +12,14 @@ import { findToolByAlias, listBuiltinLlmTools } from '../agent/toolkit/registry'
 import { getProviderToolCatalog } from './toolCatalog'
 import type { LLMContentBlock, LLMMessage } from './types'
 
+// 旧会话可能包含已下线的工具名。仅用于历史消息降级，不参与新工具路由。
+const LEGACY_HISTORICAL_TOOL_NAMES = new Set([
+  'CallMcpTool',
+  'call_mcp_tool',
+  'GetMcpTools',
+  'get_mcp_tools',
+])
+
 // ── shortHash: 确定性短哈希 (对标 Pi utils/hash.ts) ──
 
 export function shortHash(str: string): string {
@@ -416,14 +424,18 @@ function sanitizeUnsupportedHistoricalTools(
     const unsupportedIds = new Set<string>()
     const sanitizedContent: LLMContentBlock[] = []
     for (const block of msg.content) {
-      if (block.type === 'tool_use' && findToolByAlias(block.name) && !allowedHistoricalToolNames.has(block.name)) {
-        unsupportedIds.add(block.id)
-        diagnostics && diagnostics.unsupportedToolUsesDowngraded++
-        sanitizedContent.push({
-          type: 'text',
-          text: `[previous unsupported tool call: ${block.name}] ${JSON.stringify(block.input)}`,
-        })
-        continue
+      if (block.type === 'tool_use') {
+        const knownHistoricalTool = findToolByAlias(block.name) !== undefined
+          || LEGACY_HISTORICAL_TOOL_NAMES.has(block.name)
+        if (knownHistoricalTool && !allowedHistoricalToolNames.has(block.name)) {
+          unsupportedIds.add(block.id)
+          diagnostics && diagnostics.unsupportedToolUsesDowngraded++
+          sanitizedContent.push({
+            type: 'text',
+            text: `[previous unsupported tool call: ${block.name}] ${JSON.stringify(block.input)}`,
+          })
+          continue
+        }
       }
       sanitizedContent.push(block)
     }
@@ -433,6 +445,7 @@ function sanitizeUnsupportedHistoricalTools(
     if (unsupportedIds.size === 0)
       continue
 
+    const downgradedNotes: LLMMessage[] = []
     let nextIndex = i + 1
     while (nextIndex < messages.length && messages[nextIndex].role === 'tool') {
       const toolMessage = messages[nextIndex]
@@ -441,7 +454,7 @@ function sanitizeUnsupportedHistoricalTools(
         const note = textifyToolMessage(toolMessage)
         if (note) {
           diagnostics && diagnostics.unsupportedToolResultsDowngraded++
-          result.push(note)
+          downgradedNotes.push(note)
         }
       }
       else {
@@ -450,6 +463,8 @@ function sanitizeUnsupportedHistoricalTools(
       nextIndex++
     }
 
+    // 降级说明必须排在全部 tool 结果之后，保证 assistant(tool_calls) 后紧跟 tool 消息。
+    result.push(...downgradedNotes)
     i = nextIndex - 1
   }
 

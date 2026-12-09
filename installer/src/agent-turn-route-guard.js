@@ -1,5 +1,5 @@
 /**
- * Agent Host turn 路由守卫 (Cursor 3.16.29+).
+ * Agent Host turn 路由守卫.
  *
  * Agent Host 在每个 turn 前选择运行时:
  *   - connect       → agent.v1.AgentService/RunSSE           (BYOK server 已实现)
@@ -16,16 +16,15 @@
  *        ? {runtime:"connect",reason:"byok-connect-routed",disposition:"fallback"}
  *        : {runtime:"managed-local",reason:"eligible"})
  *
- * 版本边界: 3.16.29–3.18.25 位于懒加载 chunk, 3.19.19+ 在 dist/main.js; 守卫按内容扫描全部 dist 文件。
- * 定位用 AST (对象字面量恰好两个属性且值为字面量), 不用正则; 有路由指纹却找不到目标 → 抛错 (fail closed)。
+ * 守卫按内容扫描全部 dist 文件。定位用 AST (对象字面量恰好两个属性且值为字面量), 不用正则;
+ * 有路由指纹却找不到目标 → 抛错 (fail closed)。
  */
 import * as acorn from 'acorn';
 import * as walk from 'acorn-walk';
 
 export const TURN_ROUTE_MARKER = '__byokTurnRouteGuard';
 const ROUTED_PATH = '/agent.v1.AgentService/RunSSE';
-// 路由模块指纹: 3.19.19+ logger 名 local-loop-turn-router; 3.16.29–3.18.25 为 turn-routing
-const ROUTER_FINGERPRINTS = ['local-loop-turn-router', 'agent-host:turn-routing'];
+const ROUTER_FINGERPRINT = 'local-loop-turn-router';
 const CONNECT_ROUTE = '{runtime:"connect",reason:"byok-connect-routed",disposition:"fallback"}';
 
 function parseBundle(source, label) {
@@ -74,7 +73,7 @@ function scanTurnRoutes(source, label) {
 
 /** 文件是否包含 turn 路由代码 (内容指纹 + 目标字面量) */
 export function hasTurnRouter(source) {
-  return ROUTER_FINGERPRINTS.some(f => source.includes(f)) && source.includes('"managed-local"');
+  return source.includes(ROUTER_FINGERPRINT) && source.includes('"managed-local"');
 }
 
 /** 可能承载 eligible 分支的文件 (chunk 里不一定带 logger 名, 以字面量预筛) */
@@ -114,7 +113,9 @@ export function guardTurnRoute(source, label = 'Agent Host bundle') {
  */
 export function assertTurnRouteShape(files) {
   const withFingerprint = files.filter(f => hasTurnRouter(f.source));
-  if (withFingerprint.length === 0) return { required: false };
+  if (withFingerprint.length === 0) {
+    throw new Error('Agent Host turn router not found (shape changed; installer needs update)');
+  }
   const total = files
     .filter(f => mayContainTurnRoute(f.source))
     .reduce((n, f) => {
@@ -122,5 +123,4 @@ export function assertTurnRouteShape(files) {
       return n + r.unguarded.length + r.guarded;
     }, 0);
   if (total === 0) throw new Error('Agent Host turn router present but managed-local eligible route not found (shape changed; installer needs update)');
-  return { required: true };
 }

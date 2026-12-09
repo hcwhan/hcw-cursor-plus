@@ -82,18 +82,6 @@ it('accepts the server display name as well as the identifier', () => {
   expect(sanitizedInput.providerIdentifier).toBe('ida-pro-mcp')
 })
 
-it('still accepts the legacy CallMcpTool name and server param', () => {
-  // 会话中途升级时,LLM 可能仍按旧词表发起调用 —— 不能失配
-  const { cursorToolType, sanitizedInput } = resolveToolCall(
-    'CallMcpTool',
-    { server: 'user-ida-pro-mcp', toolName: 'decompile', arguments: { addr: '0x1' } },
-    AVAILABLE,
-  )
-  expect(cursorToolType).toBe('mcpToolCall')
-  expect(sanitizedInput.serverIdentifier).toBe('user-ida-pro-mcp')
-  expect(sanitizedInput.args).toEqual({ addr: '0x1' })
-})
-
 it('still forwards the call when the tool is absent from the routing table', () => {
   // 客户端 callTool 以 toolName 为准,serverIdentifier 只是过滤器 —— 宁可让
   // 客户端报 tool-not-found,也不要在这里静默吞掉调用。
@@ -183,7 +171,7 @@ describe('defensive flat MCP routing', () => {
  */
 describe('cursor namespace 的原生工具身份', () => {
   it('对 CallDynamicTool 不发预告帧 —— 此刻参数未到,类型不可判定', () => {
-    for (const alias of ['CallDynamicTool', 'call_dynamic_tool', 'CallMcpTool', 'call_mcp_tool'])
+    for (const alias of ['CallDynamicTool', 'call_dynamic_tool'])
       expect(mapPartialToolName(alias), alias).toBeNull()
   })
 

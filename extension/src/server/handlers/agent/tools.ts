@@ -172,18 +172,10 @@ export function mapPartialToolName(llmToolName: string): string | null {
     return mapToolName(llmToolName);
 }
 
-/**
- * CallDynamicTool 的别名集合。
- *
- * CallDynamicTool / call_dynamic_tool 是官方 3.15.6 起的名字;
- * CallMcpTool / call_mcp_tool 是本项目早期实现与旧版本的参数名,保留兼容,
- * 避免会话中途升级时正在进行的调用失配。
- */
+/** CallDynamicTool 的官方名称集合。 */
 const DYNAMIC_INVOKE_ALIASES = new Set([
     'CallDynamicTool',
     'call_dynamic_tool',
-    'CallMcpTool',
-    'call_mcp_tool',
 ]);
 
 export function isDynamicInvokeToolName(llmToolName: string): boolean {
@@ -202,20 +194,19 @@ export interface DynamicInvokeTarget {
 /**
  * 解包 CallDynamicTool 的路由目标 —— 纯函数,无日志无副作用。
  *
- * 参数名兼容三种来源: 官方 namespace/toolName/arguments、
- * snake_case 变体、以及本项目早期的 server/args。
+ * 参数名为 namespace/toolName/arguments。
  */
 export function parseDynamicInvoke(
     llmToolName: string,
     input: Record<string, unknown>,
 ): DynamicInvokeTarget | null {
     if (!isDynamicInvokeToolName(llmToolName)) return null;
-    const rawArgs = input.arguments ?? input.args;
+    const rawArgs = input.arguments;
     const invalidArgs = rawArgs !== undefined
         && (rawArgs === null || typeof rawArgs !== 'object' || Array.isArray(rawArgs));
     return {
-        namespace: String(input.namespace ?? input.server ?? ''),
-        toolName: String(input.toolName ?? input.tool_name ?? ''),
+        namespace: String(input.namespace ?? ''),
+        toolName: String(input.toolName ?? ''),
         args: !invalidArgs && rawArgs && typeof rawArgs === 'object'
             ? rawArgs as Record<string, unknown>
             : {},

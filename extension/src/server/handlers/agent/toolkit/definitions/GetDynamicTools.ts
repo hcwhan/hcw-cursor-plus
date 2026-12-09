@@ -4,7 +4,7 @@ import type { ToolRegistryEntry } from '../types';
 /**
  * GetDynamicTools — dynamic namespace 的 discovery meta 工具
  *
- * 1:1 复刻 Cursor 3.15.6 (analysis/mcp-dynamic-tools.md)。LLM 侧参数名
+ * 复刻官方 dynamic namespace discovery (analysis/mcp-dynamic-tools.md)。LLM 侧参数名
  * namespace / toolName / pattern,对应 proto GetMcpToolsArgs 的
  * server / tool_name / pattern 三个 optional 字段。
  *
@@ -69,7 +69,7 @@ const GEMINI = {
 
 export const GetDynamicToolsTool: ToolRegistryEntry = {
     canonicalName: 'GetDynamicTools',
-    aliases: ['GetDynamicTools', 'get_dynamic_tools', 'GetMcpTools', 'get_mcp_tools'],
+    aliases: ['GetDynamicTools', 'get_dynamic_tools'],
     cursorToolType: 'getMcpToolsToolCall',
     // 结果由服务端自产,不下发 exec args —— 真正的取数走 mcpStateExecArgs,
     // 见 handlers/agent/mcpState.ts。
@@ -81,14 +81,14 @@ export const GetDynamicToolsTool: ToolRegistryEntry = {
     },
     // proto GetMcpToolsArgs { server, tool_name, pattern, tool_call_id }
     buildStartedArgs: (input, callId) => ({
-        server: str(input.namespace ?? input.server),
-        toolName: str(input.toolName ?? input.tool_name),
+        server: str(input.namespace),
+        toolName: str(input.toolName),
         pattern: str(input.pattern),
         toolCallId: callId,
     }),
     buildExecArgs: (input, callId) => ({
-        server: str(input.namespace ?? input.server),
-        toolName: str(input.toolName ?? input.tool_name),
+        server: str(input.namespace),
+        toolName: str(input.toolName),
         pattern: str(input.pattern),
         toolCallId: callId,
     }),

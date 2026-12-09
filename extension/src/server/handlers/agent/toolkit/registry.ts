@@ -92,7 +92,7 @@ export function findToolByCursorType(cursorToolType: string): ToolRegistryEntry 
  *
  * MCP 工具: 工具名是动态的 (如 "cursor-ide-browser-browser_navigate"),
  * 不在任何 entry 的 aliases 里。resolveToolCall 已识别并在 input 中标记了
- * providerIdentifier,这里据此路由到 CallMcpTool 的 builder。
+ * providerIdentifier,这里据此路由到 CallDynamicTool 的 builder。
  */
 export function buildRegisteredToolArgs(
     llmToolName: string,
@@ -112,7 +112,7 @@ export function buildRegisteredToolArgs(
 
 /**
  * 按 LLM 工具名（alias）查找 buildExecArgs。
- * MCP 工具同上,通过 providerIdentifier 路由到 CallMcpTool。
+ * MCP 工具同上,通过 providerIdentifier 路由到 CallDynamicTool。
  */
 export function buildRegisteredExecArgs(
     llmToolName: string,

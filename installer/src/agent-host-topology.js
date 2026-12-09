@@ -1,11 +1,10 @@
 /**
- * Agent Host 拓扑守卫 (Cursor 3.13+, renderer: desktop + glass).
+ * Agent Host 拓扑守卫 (renderer: desktop + glass).
  *
  * Cursor 通过 CursorAgentHostEnablementService 决定 agent 拓扑:
  *   RHS = (cursor_agent_host gate || 私有推理 || 本地 token) && 远端工作区策略
  *   - true  → extension-host 实现: 由 cursor-agent-host 扩展执行 turn
  *   - false → legacy 实现: 经本地 cursor-always-local 发出 RunSSE (cursor-plus 可拦截)
- * 开关与 cursor-agent-host 扩展同在 3.13.25 引入; gate 内置默认 false, 由服务端 Statsig 灰度开启 (3.23 前后)。
  *
  * 远端工作区 (Remote-SSH / WSL / Dev Container) 的问题 (PR #33):
  *   cursor-agent-host 未声明 extensionKind → 默认 workspace → 在远端扩展宿主运行。
@@ -17,42 +16,28 @@
  * 改写: 把最终判定结果交给 hook payload 的 __byokAgentHostTopology 决定 (见 patch-inject.js),
  * 仅「远端窗口 + BYOK 开」时返回 false; 本地窗口与 BYOK 关闭时原值不变。
  *
- * 3.31.15 之前: this._agentHostEnabled=RHS (字段赋值)
- * 3.31.15+: CursorAgentHostEnablementService.isCursorAgentHostEnabled() { return RHS }
- *
- *   RHS ⇒ globalThis.__byokAgentHostTopology ? globalThis.__byokAgentHostTopology(RHS) : RHS
+ *   CursorAgentHostEnablementService.isCursorAgentHostEnabled() { return RHS }
+ *   ⇒ CursorAgentHostEnablementService.isCursorAgentHostEnabled() { return
+ *       globalThis.__byokAgentHostTopology ? globalThis.__byokAgentHostTopology(RHS) : RHS }
  *
  * Cursor 紧随其后的日志 "effective agent-host topology is …" 读取的是改写后的最终值,
  * renderer.log 如实反映守卫的决定。
  *
- * 定位手法来自 PR #33 (rainoffallingstar): 唯一判定点 + acorn.parseExpressionAt 精确框出 RHS
- * (`this.X=RHS,t.info(...)` 会被解析为 SequenceExpression, 取首项才不会吞掉后续日志调用)。
+ * 定位手法来自 PR #33 (rainoffallingstar): 唯一判定点 + acorn.parseExpressionAt 精确框出 RHS。
  * 不做整文件 parse (workbench 40MB+, 单次 10s 以上), 改写后对替换区域局部重新解析校验。
  */
 import * as acorn from 'acorn';
 
 export const TOPOLOGY_MARKER = '__byokAgentHostTopology';
-const ASSIGN_NEEDLE = 'this._agentHostEnabled=';
-const METHOD_NEEDLE = 'isCursorAgentHostEnabled';
 const METHOD_RE = /isCursorAgentHostEnabled\(\)\s*\{\s*return\s+/g;
-const SERVICE_HINT = 'CursorAgentHostEnablementService';
 
-function parseExpressionAt(source, offset, label, preserveParens = false, unwrapSequence = true) {
+function parseExpressionAt(source, offset, label, preserveParens = false) {
   try {
-    let node = acorn.parseExpressionAt(source, offset, { ecmaVersion: 'latest', sourceType: 'module', preserveParens });
-    if (unwrapSequence && node.type === 'SequenceExpression') node = node.expressions[0];
-    return node;
+    return acorn.parseExpressionAt(source, offset, { ecmaVersion: 'latest', sourceType: 'module', preserveParens });
   }
   catch (error) {
     throw new Error(`${label}: agent host topology RHS parse failed at ${offset}: ${error.message}`);
   }
-}
-
-/** 该 bundle 是否带拓扑开关 (pre-3.13 无)。3.31.15 起由 isCursorAgentHostEnabled() 方法返回判定结果。 */
-export function hasAgentHostTopology(source) {
-  return source.includes(ASSIGN_NEEDLE)
-    || source.includes(METHOD_NEEDLE)
-    || source.includes(SERVICE_HINT);
 }
 
 export function isAgentHostTopologyGuarded(source) {
@@ -60,25 +45,10 @@ export function isAgentHostTopologyGuarded(source) {
 }
 
 /**
- * 定位唯一判定点的 RHS。多处判定 / RHS 形态异常 → 抛错 (fail closed: 版本改写了判定, 需要更新 installer)。
+ * 定位唯一判定点的 RHS。多处判定 / RHS 形态异常 → 抛错 (fail closed: 判定形态变化, 需要更新 installer)。
  * @returns {{ start: number, end: number, rhs: string }}
  */
 export function locateTopologyRhs(source, label) {
-  const assignmentAt = source.indexOf(ASSIGN_NEEDLE);
-  if (assignmentAt !== -1) {
-    if (source.indexOf(ASSIGN_NEEDLE, assignmentAt + ASSIGN_NEEDLE.length) !== -1) {
-      throw new Error(`${label}: multiple agent host topology assignments (shape changed; installer needs update)`);
-    }
-    const start = assignmentAt + ASSIGN_NEEDLE.length;
-    const node = parseExpressionAt(source, start, label);
-    const rhs = source.slice(start, node.end);
-    // 压缩产物里 RHS 是几个局部变量的布尔组合; 过长或跨行说明定位偏了, 宁可不改
-    if (!rhs || rhs.length > 200 || rhs.includes('\n')) {
-      throw new Error(`${label}: agent host topology RHS looks wrong ("${rhs.slice(0, 60)}")`);
-    }
-    return { start, end: node.end, rhs };
-  }
-
   const matches = [...source.matchAll(METHOD_RE)];
   if (matches.length === 0) {
     throw new Error(`${label}: agent host topology decision point not found (shape changed; installer needs update)`);
@@ -88,7 +58,7 @@ export function locateTopologyRhs(source, label) {
   }
 
   const start = matches[0].index + matches[0][0].length;
-  const node = parseExpressionAt(source, start, label, false, false);
+  const node = parseExpressionAt(source, start, label);
   const rhs = source.slice(start, node.end);
   if (!rhs || rhs.length > 200 || rhs.includes('\n')) {
     throw new Error(`${label}: agent host topology RHS looks wrong ("${rhs.slice(0, 60)}")`);
@@ -100,7 +70,7 @@ export function locateTopologyRhs(source, label) {
  * @returns {{ source: string, changed: boolean, rhs?: string }}
  */
 export function guardAgentHostTopology(source, label) {
-  if (!hasAgentHostTopology(source) || isAgentHostTopologyGuarded(source)) return { source, changed: false };
+  if (isAgentHostTopologyGuarded(source)) return { source, changed: false };
   const { start, end, rhs } = locateTopologyRhs(source, label);
   const wrapped = `(/*${TOPOLOGY_MARKER}*/globalThis.${TOPOLOGY_MARKER}?globalThis.${TOPOLOGY_MARKER}(${rhs}):${rhs})`;
   const out = source.slice(0, start) + wrapped + source.slice(end);

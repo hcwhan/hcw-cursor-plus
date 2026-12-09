@@ -176,8 +176,8 @@ it('mcp tool args serialize correctly as google.protobuf.Value map entries', asy
     },
   ])
 
-  const startedArgs = buildToolArgs('CallMcpTool', resolved.sanitizedInput, 'call-1')
-  const execArgs = buildExecArgs('CallMcpTool', resolved.sanitizedInput, 'call-1')
+  const startedArgs = buildToolArgs('CallDynamicTool', resolved.sanitizedInput, 'call-1')
+  const execArgs = buildExecArgs('CallDynamicTool', resolved.sanitizedInput, 'call-1')
 
   const startedFrame = toolCallStarted('call-1', resolved.cursorToolType, startedArgs, 'model-1')
   const execFrame = execMessage(1, 'exec-1', 'mcpArgs', execArgs)

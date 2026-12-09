@@ -5,9 +5,15 @@ import { existsSync, readFileSync } from 'fs';
 import { findCursorPathsDetailed, formatDiagnostic } from './detect.js';
 import { checkAlwaysLocalPatch } from './patch-always-local.js';
 import { checkAgentHostPatch } from './patch-agent-host.js';
-import { checkProxy39Patch, needsProxy39Patch } from './patch-proxy-39.js';
-import { isInjectCurrent, isInjectPatched } from './patch-inject.js';
-import { hasAgentHostTopology, isAgentHostTopologyGuarded, locateTopologyRhs } from './agent-host-topology.js';
+import {
+  inspectGlassExtensionAllowlist,
+  inspectHookPayload,
+  inspectKatexMathSvgSanitizer,
+  inspectMaxModeToggle,
+  isInjectCurrent,
+  isInjectPatched,
+} from './patch-inject.js';
+import { isAgentHostTopologyGuarded, locateTopologyRhs } from './agent-host-topology.js';
 
 const ok = s => `\x1b[32m✓ ${s}\x1b[0m`;
 const fail = s => `\x1b[31m✗ ${s}\x1b[0m`;
@@ -30,15 +36,13 @@ export async function check() {
   // 1. Renderer hook anchor (inject patch) — desktop + glass
   for (const [file, label] of [[paths.workbenchJs, 'desktop'], [paths.glassJs, 'glass']]) {
     if (!existsSync(file)) {
-      if (label === 'glass') console.log(info('Glass workbench not found (pre-3.8, OK)'));
+      console.log(fail(`${label} workbench not found: ${file}`));
+      allOk = false;
       continue;
     }
     const wb = readFileSync(file, 'utf-8');
-    // 远端窗口 agent host 拓扑守卫 (3.13+): 干跑定位赋值点, 与 hook 注入同批写入
-    if (!hasAgentHostTopology(wb)) {
-      console.log(info(`Agent host topology (${label}): not present (pre-3.13, OK)`));
-    }
-    else if (isAgentHostTopologyGuarded(wb)) {
+    // 远端窗口 agent host 拓扑守卫: 干跑定位判定点, 与 hook 注入同批写入
+    if (isAgentHostTopologyGuarded(wb)) {
       console.log(ok(`Agent host topology (${label}): guarded`));
     }
     else {
@@ -50,32 +54,70 @@ export async function check() {
         allOk = false;
       }
     }
-    // 与 patch-inject.js 的 ANCHORS 保持一致 —— 3.17.8 起模块注册键从
-    // "out-build/external/bufbuild/connect/callback-client.js" 缩短为
-    // "callback-client.js",只取文件名可同时命中新旧两种形态。
+    // 与 patch-inject.js 的 ANCHORS 保持一致: 只取文件名部分.
     if (isInjectCurrent(wb)) {
       console.log(ok(`Renderer hook (${label}): payload + active transport call site`));
-      continue;
     }
-    if (isInjectPatched(wb)) {
+    else if (isInjectPatched(wb)) {
       console.log(fail(`Renderer hook (${label}) is outdated (installed by an older cursor-plus) — run "cursor-plus update"`));
       allOk = false;
       continue;
     }
-    if (wb.includes('__byokWrapTransport') || wb.includes('CURSOR-BYOK-HOOK-START')) {
+    else if (wb.includes('__byokWrapTransport') || wb.includes('CURSOR-BYOK-HOOK-START')) {
       console.log(fail(`Renderer hook (${label}) is partial (payload/call-site mismatch)`));
       allOk = false;
       continue;
     }
-    const anchors = [
-      'callback-client.js',
-      'promise-client.js',
-    ];
-    const found = anchors.find(a => wb.includes(a));
-    if (found) {
-      console.log(ok(`Inject anchor (${label}): "${found}"`));
-    } else {
-      console.log(fail(`Inject anchor (${label}) not found`));
+    else {
+      const anchors = [
+        'callback-client.js',
+        'promise-client.js',
+      ];
+      const found = anchors.find(a => wb.includes(a));
+      if (found) {
+        console.log(ok(`Inject anchor (${label}): "${found}"`));
+      } else {
+        console.log(fail(`Inject anchor (${label}) not found`));
+        allOk = false;
+      }
+    }
+
+    if (isInjectPatched(wb)) {
+      const payload = inspectHookPayload(wb);
+      if (payload.ok) {
+        console.log(ok(`Renderer hook payload (${label}): parses`));
+      }
+      else {
+        console.log(fail(`Renderer hook payload (${label}): ${payload.error}`));
+        allOk = false;
+      }
+    }
+
+    const hookInstalled = isInjectPatched(wb);
+    const maxMode = inspectMaxModeToggle(wb);
+    if (maxMode.ok && (!hookInstalled || maxMode.patched)) {
+      console.log(ok(`MaxMode toggle (${label}): ${maxMode.patched ? 'patched' : 'matchable'}`));
+    }
+    else {
+      console.log(fail(`MaxMode toggle (${label}): ${maxMode.ok ? 'not patched' : 'target not found'}`));
+      allOk = false;
+    }
+
+    const katex = inspectKatexMathSvgSanitizer(wb);
+    if (katex.ok && (!hookInstalled || katex.patched)) {
+      console.log(ok(`KaTeX SVG allowlist (${label}): ${katex.patched ? 'patched' : 'matchable'}`));
+    }
+    else {
+      console.log(fail(`KaTeX SVG allowlist (${label}): ${katex.ok ? 'not patched' : 'target not found'}`));
+      allOk = false;
+    }
+
+    const glassAllowlist = inspectGlassExtensionAllowlist(wb);
+    if (glassAllowlist.ok && (!hookInstalled || glassAllowlist.patched)) {
+      console.log(ok(`Glass extension allowlist (${label}): ${glassAllowlist.patched ? 'patched' : 'matchable'}`));
+    }
+    else {
+      console.log(fail(`Glass extension allowlist (${label}): ${glassAllowlist.ok ? 'not patched' : 'target not found'}`));
       allOk = false;
     }
   }
@@ -92,26 +134,21 @@ export async function check() {
       allOk = false;
     }
   }
+  else {
+    console.log(fail('extensionHostProcess.js not found'));
+    allOk = false;
+  }
 
   // 3. Legacy Agent process: executable HTTP/1.1 router + wait
   const alwaysLocalOk = checkAlwaysLocalPatch(paths, s => console.log(info(s)));
   if (!alwaysLocalOk) allOk = false;
 
-  // 4. Independent Agent Host process (3.13+): semantic network target + no WebSocket
+  // 4. Independent Agent Host process: semantic network target + no WebSocket
   console.log(info('[check] Verifying cursor-agent-host transport coverage...'));
   const agentHostOk = checkAgentHostPatch(paths, s => console.log(info(s)));
   if (!agentHostOk) allOk = false;
 
-  // 5. Cursor 3.9+ singleton BYOK router/proxy target
-  if (needsProxy39Patch(paths)) {
-    console.log(info('[check] Verifying Cursor 3.9 singleton BYOK router/proxy patch target...'));
-    const proxyOk = checkProxy39Patch(paths, s => console.log(info(s)));
-    if (!proxyOk) allOk = false;
-  } else {
-    console.log(info('Cursor 3.9 singleton BYOK router/proxy patch not required'));
-  }
-
-  // 6. cursor-always-local main.js
+  // 5. cursor-always-local main.js
   if (existsSync(paths.alwaysLocalMain)) {
     console.log(ok('cursor-always-local main.js found'));
   } else {

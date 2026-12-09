@@ -172,8 +172,8 @@ export interface ParsedRunRequest {
   /**
    * MCP meta-tool 模式 (requestContext.mcp_meta_tool_options)。
    *
-   * enabled 时客户端只下发工具"目录"而非完整定义,LLM 需先调 GetMcpTools
-   * 拉取签名再调 CallMcpTool。descriptors 在 slim 模式下只有 toolName +
+   * enabled 时客户端只下发工具"目录"而非完整定义,LLM 需先调 GetDynamicTools
+   * 拉取签名再调 CallDynamicTool。descriptors 在 slim 模式下只有 toolName +
    * annotations,description/inputSchema 为空 —— 完整定义须经
    * mcp_state_exec_args 通道向客户端取。
    */

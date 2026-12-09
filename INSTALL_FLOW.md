@@ -22,7 +22,7 @@
    4. `/usr/lib/cursor/resources/app`
    5. `~/.local/share/cursor/resources/app`
 3. 候选目录先校验 `product.json` 存在，再校验 `out/vs/workbench/workbench.desktop.main.js` 存在；两者齐备才算命中。
-4. 读取 `package.json` 的 `version`，得到 Cursor 版本号，后续按版本决定启用哪些补丁；major > 3 或 3.8 及以上视为带 glass bundle。
+4. 读取 `package.json` 的 `version`，得到 Cursor 版本号，用于安装日志与诊断。
 5. 全部候选都未命中时打印诊断信息（尝试过的路径与提示）并抛错退出。
 
 ## 3. 安装前预检（`installer/src/install.js`）
@@ -31,13 +31,13 @@
 
 1. 扩展是否已安装：`extensions/cursor-plus/package.json` 是否存在。
 2. renderer hook 状态：`workbench.desktop.main.js` 与 `workbench.glass.main.js` 是否带当前修订号 `__byokHookRev4`。
-3. 各进程补丁状态：always-local、agent-host、proxy-39 是否完整。
-4. 是否存在任何 `backup-byok-*` 备份。
+3. 各进程补丁状态：always-local、agent-host 是否完整。
+4. 上述文件是否存在任意 tag 的 `backup-byok-*` 备份。
 
 按状态提前返回，避免重复安装或覆盖半成品：
 
 1. hook 已注入但修订号不是当前版本：提示执行 `cursor-plus update`（先 uninstall 还原原始文件再重装），直接返回。
-2. 扩展、hook、always-local、agent-host、proxy-39 全部就绪：输出 `Already fully installed` 返回。
+2. 扩展、hook、always-local、agent-host 全部就绪：输出 `Already fully installed` 返回。
 3. 存在备份但扩展未安装（上一次安装中断）：提示先 `uninstall`，返回。
 
 ## 4. 释放默认配置到 `~/.cursor-plus/`（`installer/src/release-defaults.js`）
@@ -63,7 +63,7 @@
 
 ## 6. 注入 renderer hook（`installer/src/patch-inject.js`）
 
-目标文件：`out/vs/workbench/workbench.desktop.main.js` 与 `out/vs/workbench/workbench.glass.main.js`（文件不存在则跳过，对应 3.8 之前的版本）。
+目标文件：`out/vs/workbench/workbench.desktop.main.js` 与 `out/vs/workbench/workbench.glass.main.js`。两个文件均为必需，缺失即报错。
 
 1. 状态检查：已带当前 hook 则跳过；带其他修订号的 hook 或残缺 hook 则抛错并提示执行 `update`。
 2. AST 定位 ConnectRPC transport：先用锚点 `callback-client.js` / `promise-client.js` 找到模块注册位置，再找出包含 `.Unary`、`.ServerStreaming`、`.BiDiStreaming` 的 dispatcher 函数，最后匹配两参数、单条 return 且调用该 dispatcher 的 delegate wrapper。
@@ -77,8 +77,8 @@
    4. glass 窗口下在 renderer 层直接把命中的 ConnectRPC 请求发往本地 server，并在侧边栏 footer 注入 BYOK 状态按钮。
 7. 隐藏 MAX Mode 开关：在 MaxModeToggle 组件体开头注入 `models` 检查，BYOK 模型都不支持 MAX Mode 时组件返回 null。
 8. 扩展 KaTeX 数学 SVG sanitizer 白名单（`svg` / `path` / `line` 标签与属性），保证根号与 stretchy delimiter 正常渲染。
-9. glass 窗口扩展白名单（`Jes` / `Ges` 两个数组）追加 `hcwhan.cursor-plus`。
-10. 生成 `workbench.*.js.backup-byok-inject-<时间戳>` 备份，写入文件，并更新 `product.json` 的 `checksums`（product.json 另存 `inject` 标签备份）。
+9. glass 窗口扩展白名单（本地与远端两个数组）追加 `hcwhan.cursor-plus`。
+10. 生成 `workbench.*.js.backup-byok-inject-<时间戳>` 备份，写入文件，并更新 `product.json` 中已存在的 `checksums` 条目（desktop 有对应键；glass 无键时跳过）；`product.json` 另存 `inject` 标签备份。
 
 ## 7. always-local 与签名绕过（`installer/src/patch-always-local.js`）
 
@@ -97,20 +97,15 @@
 5. `extensionHostProcess.js`：内置扩展签名校验表达式写入为 `if(!1)`，从而放行内置扩展。
 6. 备份标签 `always-local`，写入后更新 `product.json` 校验和。
 
-## 8. Agent Host / Singleton / KaTeX 补丁
+## 8. Agent Host 补丁
 
-1. `installer/src/patch-agent-host.js`（Cursor 3.13+，`extensions/cursor-agent-host/` 存在时）：
+1. `installer/src/patch-agent-host.js`：
    1. 校验 `package.json` 指纹：`name: cursor-agent-host`、`publisher: anysphere`、`main: ./dist/main.js`。
    2. 校验入口指纹：`cursorAgentHostEnabled`、`registerAgentHostProvider`、`Activating agent host extension`。
    3. 按内容指纹（`agent.v1.AgentService`、`RunSSE`、`BidiAppend`、`AiConnectTransportHandler`、`HTTP/1.1 transport created with network settings`）扫描 `dist/*.js`，定位网络 transport chunk。
    4. 在入口注入同样的 HTTP/1.1 router 与 activate 等待，在命中的 chunk 中禁用 WebSocket。
    5. 对含 turn 路由（managed-local eligible 分支）的文件注入守卫，BYOK 接管时改走 connect。
    6. 每个被修改的文件用 acorn 重新 parse 校验，备份标签 `agent-host`，写入后更新校验和。
-2. `installer/src/patch-proxy-39.js`（Cursor 3.9+，`alwaysLocalSingletonMain.js` 存在时）：
-   1. 在 singleton 进程注入基于 `createRequire` 的 router 调用，`routes.json` 由 `watchFile` 热重载。
-   2. Cursor < 3.11.25 额外注入 `syncBuiltinESMExports`，让 inlined ESM namespace import 看到被替换的 `request`。
-   3. 备份标签 `proxy-39`，写入后更新校验和。
-3. `installer/src/patch-katex.js`（仅 Cursor 3.6–3.8）：在 `workbench.html` 中追加 `markdown-math/notebook-out/katex.min.css` 的 `<link>`，备份标签 `katex`，更新校验和。3.9 及以上由 Cursor 自带完整 KaTeX 规则，跳过。
 
 ## 9. 收尾
 
@@ -122,7 +117,7 @@
 1. **写权限**：installer 直接修改 Cursor 安装目录，Linux 下 `/opt/Cursor` 通常需要 root 权限；权限不足时写入会报错。
 2. **`sqlite3` 可选**：缺失时 `byokMode` 兜底为 1，安装继续。
 3. **`routes.json` 每次 install 被覆盖**：手改的重定向白名单会被重置为默认值；`providers.json`、`web-tools.json` 保留用户内容。
-4. **备份与还原**：每个被修改的文件生成 `<文件名>.backup-byok-<tag>-<时间戳>`；`uninstall` 按 katex → proxy-39 → agent-host → always-local → inject 的逆序还原，并删除 `extensions/cursor-plus/`。
+4. **备份与还原**：每个被修改的文件生成 `<文件名>.backup-byok-<tag>-<时间戳>`；`uninstall` 按 agent-host → always-local → inject 的逆序还原，并删除 `extensions/cursor-plus/`。
 5. **不启动服务**：install 阶段不启动 BYOK server，本地服务由扩展在 Cursor 启动后激活。
 6. **不写入密钥**：`providers.json` 初始为空，API Key 由用户在设置面板或手动编辑写入。
 7. **不额外下载**：除 `npx` 拉取 npm 包本身外，install 不访问网络，VSIX 与模型目录都随包发布。
@@ -137,5 +132,3 @@
 | 3 | renderer hook | `workbench.desktop.main.js`、`workbench.glass.main.js`、`product.json` | `inject` |
 | 4 | always-local + 签名绕过 | `cursor-always-local/dist/main.js`、`extensionHostProcess.js`、`product.json` | `always-local` |
 | 5 | Agent Host | `cursor-agent-host/dist/main.js` 及内容命中的 chunk、`product.json` | `agent-host` |
-| 6 | Singleton router | `alwaysLocalSingletonMain.js`、`product.json` | `proxy-39` |
-| 7 | KaTeX link | `workbench.html`、`product.json` | `katex` |
