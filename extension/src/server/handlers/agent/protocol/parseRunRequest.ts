@@ -3,6 +3,7 @@ import { listKnowledgeItems } from '../../../config/knowledgeBaseStore'
 import { resolveRequestedModelId } from '../../models/requestedModelId'
 import { logger } from '../../../logger'
 import { emptyParsed, toBytes } from './shared'
+import { bytesToBlobId } from '../blob'
 import {
   categorizeCursorRules,
   isSkillPath,
@@ -20,6 +21,30 @@ type ParsedBackgroundTaskCompletion = {
   detail?: string
   outputPath?: string
   threadId?: string
+}
+
+/**
+ * conversationState 里的 blobId 字段在 JSON 传输下是 base64 字符串, 在
+ * protobuf 二进制下是 bytes。两者都还原成内部字符串 key:
+ *   - 32 字节官方 sha256 → hex: 前缀
+ *   - 本 server 的 base64 文本 → 原样文本
+ */
+function decodeConversationBlobId(value: unknown): string {
+  if (value === null || value === undefined)
+    return ''
+  if (typeof value === 'string') {
+    try {
+      return bytesToBlobId(Buffer.from(value, 'base64'))
+    }
+    catch {
+      return value
+    }
+  }
+  if (value instanceof Uint8Array)
+    return bytesToBlobId(value)
+  if (Array.isArray(value))
+    return bytesToBlobId(Uint8Array.from(value))
+  return String(value)
 }
 
 function normalizeBackgroundTaskKind(value: unknown): string {
@@ -886,18 +911,9 @@ export function parseRunRequest(msg: Record<string, unknown>): ParsedRunRequest 
       const raw = conversationState?.rootPromptMessagesJson
       if (!raw || !Array.isArray(raw))
         return []
-      const ids = raw.map((v: unknown) => {
-        if (typeof v !== 'string')
-          return String(v)
-        // base64 decode: Server 存入 TextEncoder.encode(blobId) → bytes,
-        // Client 回传时 protobuf-es 对 bytes 做 base64 → 这里 decode 还原
-        try {
-          return Buffer.from(v, 'base64').toString('utf-8')
-        }
-        catch {
-          return v
-        }
-      })
+      // Client 回传时 protobuf-es 对 bytes 做 base64; 32 字节官方 sha256
+      // 必须按字节保留, 不能解码成 UTF-8 文本 (会不可逆损坏)。
+      const ids = raw.map(decodeConversationBlobId).filter(id => id.length > 0)
       if (ids.length > 0) {
         logger.debug({ first: ids[0], count: ids.length }, '[SESSION] historyBlobIds extracted')
       }
@@ -907,46 +923,19 @@ export function parseRunRequest(msg: Record<string, unknown>): ParsedRunRequest 
       const raw = conversationState?.turns
       if (!raw || !Array.isArray(raw))
         return []
-      return raw.map((v: unknown) => {
-        if (typeof v !== 'string')
-          return String(v)
-        try {
-          return Buffer.from(v, 'base64').toString('utf-8')
-        }
-        catch {
-          return v
-        }
-      })
+      return raw.map(decodeConversationBlobId).filter(id => id.length > 0)
     })(),
     historyTurns: (() => {
       const raw = conversationState?.turns
       if (!raw || !Array.isArray(raw))
         return []
-      return raw.map((v: unknown) => {
-        if (typeof v !== 'string')
-          return String(v)
-        try {
-          return Buffer.from(v, 'base64').toString('utf-8')
-        }
-        catch {
-          return v
-        }
-      })
+      return raw.map(decodeConversationBlobId).filter(id => id.length > 0)
     })(),
     historySummaryArchiveIds: (() => {
       const raw = conversationState?.summaryArchives
       if (!raw || !Array.isArray(raw))
         return []
-      return raw.map((v: unknown) => {
-        if (typeof v !== 'string')
-          return String(v)
-        try {
-          return Buffer.from(v, 'base64').toString('utf-8')
-        }
-        catch {
-          return v
-        }
-      })
+      return raw.map(decodeConversationBlobId).filter(id => id.length > 0)
     })(),
     historyTokenDetails: (() => {
       const tokenDetails = conversationState?.tokenDetails as Record<string, unknown> | undefined

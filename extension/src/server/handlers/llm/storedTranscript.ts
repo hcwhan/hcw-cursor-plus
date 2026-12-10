@@ -145,7 +145,10 @@ export function restoreStoredMessage(message: Record<string, unknown>): StoredMe
         content.push({
           type: 'image',
           mimeType: typeof block.mimeType === 'string' ? block.mimeType : 'image/png',
-          data: typeof block.data === 'string' ? block.data : '',
+          // Cursor 官方 blob 的图片字段是 image (base64), 本 server 自己写的是 data。
+          data: typeof block.data === 'string'
+            ? block.data
+            : (typeof block.image === 'string' ? block.image : ''),
         })
         break
       case 'reasoning':

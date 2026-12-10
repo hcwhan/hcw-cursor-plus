@@ -2,7 +2,7 @@ import { createHash } from 'crypto';
 import { create, toBinary } from '@bufbuild/protobuf';
 import { ConversationSummaryArchiveSchema } from '../../gen/agent_v1_pb';
 import { cacheBlob } from './blobStore';
-import { encodeBlob } from './blob';
+import { blobIdToBytes, encodeBlob } from './blob';
 import {
     COMPACTION_LONG_BODY_KEEP_TAIL,
     COMPACTION_LONG_BODY_THRESHOLD,
@@ -182,12 +182,11 @@ export function createCompactionArtifacts(params: {
     const archiveBlobs: Array<{ blobId: string; blobData: string; blobDataRaw?: Uint8Array }> = [];
     let nextSummaryArchiveIds = [...params.previousSummaryArchiveIds];
     if (archiveSourceBlobIds.length > 0) {
-        const encoder = new TextEncoder();
         const archiveMessage = create(ConversationSummaryArchiveSchema, {
-            summarizedMessages: archiveSourceBlobIds.map(blobId => encoder.encode(blobId)),
+            summarizedMessages: archiveSourceBlobIds.map(blobIdToBytes),
             summary: params.summaryText,
             windowTail: params.plan.keepTail.length,
-            summaryMessage: encoder.encode(summaryBlob.blobId),
+            summaryMessage: blobIdToBytes(summaryBlob.blobId),
         });
         const archiveBlob = encodeBinaryBlob(toBinary(ConversationSummaryArchiveSchema, archiveMessage));
         cacheBlob(archiveBlob.blobId, archiveBlob.blobData);

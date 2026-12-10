@@ -109,8 +109,15 @@ export default (router: ConnectRouter) => {
             if (next.done)
               break
             const msg = toJson(AgentClientMessageSchema, next.value) as Record<string, unknown>
-            if ('clientHeartbeat' in msg || 'kvClientMessage' in msg)
+            if ('clientHeartbeat' in msg)
               continue
+            if ('kvClientMessage' in msg) {
+              // getBlobArgs 的回包必须进入 session 队列, 否则 blob 回源在 bidi 路径永远超时。
+              const kv = msg.kvClientMessage as Record<string, unknown> | undefined
+              if (kv?.getBlobResult)
+                pushSessionMessage(session, msg)
+              continue
+            }
             pushSessionMessage(session, msg)
           }
         }

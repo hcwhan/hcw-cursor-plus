@@ -58,23 +58,13 @@ import { waitForMessageMatchingWithHeartbeat } from './wait'
 /** 取 blob 的等待上限 — 客户端本地内存命中,正常是毫秒级 */
 const BLOB_FETCH_TIMEOUT_MS = 10_000
 
-function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length)
-    return false
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i])
-      return false
-  }
-  return true
-}
-
 /**
  * 从 kvClientMessage.getBlobResult 中取出 blob 内容。
  *
  * proto: GetBlobResult { bytes blob_data = 1; Error error = 2 }
  * 3.13 起新增 error 字段,失败时该字段有值、blob_data 为空。
  */
-function extractBlobData(msg: Record<string, unknown>): Uint8Array | null {
+export function extractBlobData(msg: Record<string, unknown>): Uint8Array | null {
   const kv = msg.kvClientMessage as Record<string, unknown> | undefined
   const result = kv?.getBlobResult as Record<string, unknown> | undefined
   if (!result)
@@ -359,5 +349,3 @@ export function applyMcpsPart(parsed: ParsedRunRequest, part: FetchedMcpsPart): 
     })) ?? [],
   }, '[PROTOCOL] MCP context restored from mcps blob')
 }
-
-export { bytesEqual }

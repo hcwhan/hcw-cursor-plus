@@ -17,6 +17,7 @@ import type { LLMStreamEvent } from '../llm/types'
  */
 import { create } from '@bufbuild/protobuf'
 import type { GenMessage } from '@bufbuild/protobuf/codegenv2'
+import { blobIdToBytes } from './blob'
 import {
   AgentMode,
   AgentServerMessageSchema,
@@ -534,8 +535,6 @@ export function checkpoint(
     breakdownCategories?: Array<{ id: string, label: string, estimatedTokens: number }>
   },
 ): AgentServerMessage {
-  const encoder = new TextEncoder()
-
   const pendingToolCalls: string[] = []
   if (assistantMessage) {
     const content: Array<Record<string, unknown>> = []
@@ -605,8 +604,10 @@ export function checkpoint(
     message: {
       case: 'conversationCheckpointUpdate',
       value: create(ConversationStateStructureSchema, {
-        rootPromptMessagesJson: blobIds.map(id => encoder.encode(id)),
-        turns: (extras?.turnBlobIds ?? []).map(id => encoder.encode(id)),
+        // blobId 可能来自本 server (base64 文本) 或 Cursor 官方 (32 字节 sha256)。
+        // 统一转回原始 bytes, 客户端才能按原 key 命中自己的 KV store。
+        rootPromptMessagesJson: blobIds.map(blobIdToBytes),
+        turns: (extras?.turnBlobIds ?? []).map(blobIdToBytes),
         pendingToolCalls,
         tokenDetails: {
           usedTokens,
@@ -621,7 +622,7 @@ export function checkpoint(
               }
             : {}),
         } as any,
-        summaryArchives: (extras?.summaryArchiveIds ?? []).map(id => encoder.encode(id)),
+        summaryArchives: (extras?.summaryArchiveIds ?? []).map(blobIdToBytes),
         // 以下字段官方 checkpoint 必须携带, 否则 Cursor 客户端不回传 conversationState
         mode: agentMode,
         previousWorkspaceUris: extras?.workspaceUris ?? [],

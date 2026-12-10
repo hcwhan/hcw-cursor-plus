@@ -5,6 +5,7 @@ import { handleSummarizeAction } from './summarizeRuntime';
 import { handleConversationRun } from './conversationRuntime';
 import { clearPersistedConversationCheckpoint, getPersistedConversationCheckpoint } from '../../database/checkpoints';
 import { warmupBlobsAsync } from './blobStore';
+import { recoverMissingHistoryBlobs } from './blobRecovery';
 import { logger } from '../../logger';
 import { isAgentRunAbortedError } from './wait';
 import {
@@ -110,6 +111,28 @@ export async function* handleRunRequest(
             });
             if (mcpsPart)
                 applyMcpsPart(parsed, mcpsPart);
+        }
+
+        // 官方会话的历史 blob 只存在客户端本地: warmup 后仍缺失的, 通过
+        // getBlobArgs 回源并回填 sqlite。必须在重建历史之前完成。
+        // root history 是模型输入, 缺任何一条都报错, 不把不完整的历史交给模型。
+        if (parsed.historyBlobIds.length > 0) {
+            yield* recoverMissingHistoryBlobs({
+                session,
+                blobIds: parsed.historyBlobIds,
+                allocateRequestId: () => nextBlobRequestId++,
+                strict: true,
+            });
+        }
+        // turn blob 只用于 resume baseline 与 checkpoint 回写, 不参与本轮模型输入;
+        // 缺失时 ActiveTurnTracker 会自行降级, 不应阻塞整轮对话。
+        if (parsed.historyTurnBlobIds.length > 0) {
+            yield* recoverMissingHistoryBlobs({
+                session,
+                blobIds: parsed.historyTurnBlobIds,
+                allocateRequestId: () => nextBlobRequestId++,
+                strict: false,
+            });
         }
 
         if (parsed.isSummarize) {
